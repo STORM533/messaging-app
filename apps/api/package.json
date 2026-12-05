@@ -16,11 +16,12 @@
     "@socket.io/redis-adapter": "^8.3.0",
     "bullmq": "^6.3.17",
     "express": "^5.2.1",
-    "mongoose": "^9.10.3",
+    "jose": "6.2.12",
+    "mongoose": "9.12.2",
     "openid-client": "^6.8.8",
     "redis": "^6.3.0",
     "socket.io": "^4.8.4",
-    "zod": "^4.6.5"
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
