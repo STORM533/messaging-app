@@ -159,6 +159,85 @@ it.runIf(Boolean(mongoUrl))(
         nextCursor: null,
       });
       expect(await mongo.collection("messages").countDocuments()).toBe(2);
+
+      const groupResponse = await client
+        .post("/chats")
+        .set("Authorization", "Bearer " + firstToken)
+        .send({
+          type: "group",
+          name: "Fixture group",
+          participantIds: [second],
+        })
+        .expect(200);
+      const groupId = z.object({ id: z.string() }).parse(groupResponse.body).id;
+      await client
+        .post(`/chats/${groupId}/members`)
+        .set("Authorization", "Bearer " + secondToken)
+        .send({ userId: outsider })
+        .expect(404);
+      await client
+        .post(`/chats/${groupId}/members`)
+        .set("Authorization", "Bearer " + firstToken)
+        .send({ userId: outsider })
+        .expect(200);
+
+      const added = await connect(outsiderToken);
+      const groupLive = new Promise<unknown>((resolve) =>
+        added.once("message:new", resolve),
+      );
+      const groupFirst = {
+        chatId: groupId,
+        clientMsgId: "group-one",
+        body: "first in group",
+      };
+      await expect(
+        sender.timeout(2000).emitWithAck("message:send", groupFirst),
+      ).resolves.toMatchObject({ ok: true });
+      await expect(groupLive).resolves.toMatchObject({ chatId: groupId });
+
+      await client
+        .delete(`/chats/${groupId}/members/${second}`)
+        .set("Authorization", "Bearer " + firstToken)
+        .expect(200);
+      await client
+        .get(`/chats/${groupId}/messages`)
+        .set("Authorization", "Bearer " + secondToken)
+        .expect(404);
+      await expect(
+        resumed.timeout(2000).emitWithAck("message:send", {
+          chatId: groupId,
+          clientMsgId: "removed",
+          body: "unauthorized",
+        }),
+      ).resolves.toEqual({ ok: false, code: "not_found" });
+
+      const afterRemoval: unknown[] = [];
+      resumed.on("message:new", (message: unknown) =>
+        afterRemoval.push(message),
+      );
+      const stillMember = new Promise<unknown>((resolve) =>
+        added.once("message:new", resolve),
+      );
+      await expect(
+        sender.timeout(2000).emitWithAck("message:send", {
+          chatId: groupId,
+          clientMsgId: "group-two",
+          body: "after removal",
+        }),
+      ).resolves.toMatchObject({ ok: true });
+      await expect(stillMember).resolves.toMatchObject({ chatId: groupId });
+      const barrier = new Promise<unknown>((resolve) =>
+        resumed.once("message:new", resolve),
+      );
+      await expect(
+        sender.timeout(2000).emitWithAck("message:send", {
+          chatId,
+          clientMsgId: "still-direct",
+          body: "still allowed in direct chat",
+        }),
+      ).resolves.toMatchObject({ ok: true });
+      await expect(barrier).resolves.toMatchObject({ chatId });
+      expect(afterRemoval).toEqual([expect.objectContaining({ chatId })]);
     } finally {
       sockets.forEach((socket) => socket.disconnect());
       await gateway.close();

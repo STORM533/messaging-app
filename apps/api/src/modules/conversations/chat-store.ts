@@ -13,10 +13,13 @@ const storage = {
   versionKey: false,
 } as const;
 
+export const maxChatMembers = 50;
+
 const chatSchema = new Schema(
   {
-    type: { type: String, enum: ["direct"], required: true },
-    directKey: { type: String, required: true, immutable: true },
+    type: { type: String, enum: ["direct", "group"], required: true },
+    directKey: { type: String, immutable: true },
+    name: { type: String, default: null },
     members: { type: [Schema.Types.ObjectId], required: true },
     createdBy: { type: Schema.Types.ObjectId, required: true, immutable: true },
     createdAt: { type: Date, required: true, immutable: true },
@@ -59,7 +62,11 @@ interface HistoryOptions {
 export class ChatStoreError extends Error {
   constructor(
     readonly code:
-      "not_found" | "invalid_chat" | "invalid_cursor" | "message_id_conflict",
+      | "not_found"
+      | "invalid_chat"
+      | "invalid_cursor"
+      | "message_id_conflict"
+      | "group_full",
   ) {
     super(code);
   }
@@ -69,6 +76,7 @@ function chatSummary(chat: StoredChat) {
   return {
     id: chat._id.toHexString(),
     type: chat.type,
+    name: chat.name ?? null,
     members: chat.members.map((member) => member.toHexString()),
     createdBy: chat.createdBy.toHexString(),
     createdAt: chat.createdAt,
@@ -103,19 +111,21 @@ export function createChatStore(connection: Connection) {
     }));
   }
 
+  async function requireUsers(memberIds: string[]) {
+    const members = memberIds.map((id) => new mongoose.Types.ObjectId(id));
+    const count = await connection
+      .collection("users")
+      .countDocuments({ _id: { $in: members } });
+    if (count !== members.length) throw new ChatStoreError("not_found");
+    return members;
+  }
+
   async function createDirect(userId: string, participantId: string) {
     if (userId === participantId) throw new ChatStoreError("invalid_chat");
     await ready();
     const memberIds = [userId, participantId].sort();
     const directKey = memberIds.join(":");
-    const members = memberIds.map((id) => new mongoose.Types.ObjectId(id));
-    if (
-      (await connection
-        .collection("users")
-        .countDocuments({ _id: { $in: members } })) !== 2
-    ) {
-      throw new ChatStoreError("not_found");
-    }
+    const members = await requireUsers(memberIds);
     const match = { type: "direct" as const, directKey };
     const chat = await chats
       .findOneAndUpdate(
@@ -143,6 +153,77 @@ export function createChatStore(connection: Connection) {
         throw error;
       });
     if (!chat) throw new Error("Direct chat could not be saved");
+    return chatSummary(chat);
+  }
+
+  async function createGroup(
+    userId: string,
+    name: string,
+    participantIds: string[],
+  ) {
+    const memberIds = [...new Set([userId, ...participantIds])];
+    if (memberIds.length < 2 || memberIds.length > maxChatMembers) {
+      throw new ChatStoreError("invalid_chat");
+    }
+    await ready();
+    const members = await requireUsers(memberIds);
+    const chat = await chats.create({
+      type: "group",
+      name,
+      members,
+      createdBy: userId,
+      createdAt: new Date(),
+      lastSequence: 0,
+    });
+    return chatSummary(chat);
+  }
+
+  async function addMember(
+    ownerId: string,
+    chatId: string,
+    participantId: string,
+  ) {
+    await ready();
+    const managed = { _id: chatId, type: "group" as const, createdBy: ownerId };
+    if (!(await chats.exists(managed))) throw new ChatStoreError("not_found");
+    await requireUsers([participantId]);
+    const member = new mongoose.Types.ObjectId(participantId);
+    const chat = await chats
+      .findOneAndUpdate(
+        {
+          ...managed,
+          $expr: {
+            $or: [
+              { $in: [member, "$members"] },
+              { $lt: [{ $size: "$members" }, maxChatMembers] },
+            ],
+          },
+        },
+        { $addToSet: { members: member } },
+        { returnDocument: "after" },
+      )
+      .lean()
+      .exec();
+    if (!chat) throw new ChatStoreError("group_full");
+    return chatSummary(chat);
+  }
+
+  async function removeMember(
+    ownerId: string,
+    chatId: string,
+    participantId: string,
+  ) {
+    if (ownerId === participantId) throw new ChatStoreError("invalid_chat");
+    await ready();
+    const chat = await chats
+      .findOneAndUpdate(
+        { _id: chatId, type: "group", createdBy: ownerId },
+        { $pull: { members: participantId } },
+        { returnDocument: "after" },
+      )
+      .lean()
+      .exec();
+    if (!chat) throw new ChatStoreError("not_found");
     return chatSummary(chat);
   }
 
@@ -265,7 +346,17 @@ export function createChatStore(connection: Connection) {
     );
   }
 
-  return { createDirect, list, isMember, memberIds, history, send };
+  return {
+    createDirect,
+    createGroup,
+    addMember,
+    removeMember,
+    list,
+    isMember,
+    memberIds,
+    history,
+    send,
+  };
 }
 
 export type ChatStore = ReturnType<typeof createChatStore>;
