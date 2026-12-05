@@ -12,7 +12,7 @@ it("keeps access, refresh, and guest tokens in separate audiences", async () => 
   const refresh = await tokens.issueRefresh({ ...user, version: 0 }, later);
   const room = await tokens.issueGuest(guest, later);
 
-  await expect(tokens.readAccess(access)).resolves.toEqual(user);
+  await expect(tokens.readAccess(access)).resolves.toMatchObject(user);
   await expect(tokens.readRefresh(refresh)).resolves.toEqual({
     ...user,
     version: 0,

@@ -15,14 +15,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
-      mongo:
-        image: mongo:8.0.38-noble@sha256:52afee5c058069f3b4c1517eaf65a8326d9f58ce4ef4fd076043b8eab6905112
-        ports: ["27017:27017"]
-        options: >-
-          --health-cmd "mongosh --norc --quiet --eval 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)'"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
       redis:
         image: redis:8.8.4-alpine@sha256:1273af45b299d2b8b60d0e400d90aa6c2c5b1794f01d6a7ca60ff3ba6e65efb5
         ports: ["6379:6379"]
@@ -43,6 +35,25 @@ jobs:
           package-manager-cache: false
       - name: Install pinned npm
         run: npm install --global --ignore-scripts --no-audit --no-fund npm@12.2.1
+      - name: Start a disposable MongoDB replica set
+        run: |
+          docker run --detach --name mongo-ci --publish 127.0.0.1:27017:27017 \
+            mongo:8.0.38-noble@sha256:52afee5c058069f3b4c1517eaf65a8326d9f58ce4ef4fd076043b8eab6905112 \
+            mongod --bind_ip_all --nounixsocket --replSet rs0
+          mongo() {
+            docker exec mongo-ci mongosh --norc --quiet \
+              'mongodb://127.0.0.1:27017/admin?directConnection=true' --eval "$1"
+          }
+          for i in $(seq 1 30); do
+            if mongo 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          mongo 'quit(db.adminCommand({replSetInitiate:{_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]}}).ok === 1 ? 0 : 1)'
+          for i in $(seq 1 30); do
+            if mongo 'quit(db.hello().isWritablePrimary ? 0 : 1)' >/dev/null 2>&1; then exit 0; fi
+            sleep 1
+          done
+          exit 1
       - name: Install locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Check formatting
@@ -51,8 +62,9 @@ jobs:
         run: npm run lint
       - name: Check types
         run: npm run typecheck
-      - name: Run unit and auth integration tests
+      - name: Run unit and integration tests
         env:
-          TEST_AUTH_MONGODB_URI: mongodb://127.0.0.1:27017
+          TEST_AUTH_MONGODB_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true
+          TEST_CHAT_MONGODB_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true
           TEST_OIDC_REDIS_URL: redis://127.0.0.1:6379
         run: npm test

@@ -4,6 +4,8 @@ import express, {
   type ErrorRequestHandler,
   type RequestHandler,
 } from "express";
+import { registerChatRoutes } from "./modules/conversations/http.js";
+import type { ChatStore } from "./modules/conversations/chat-store.js";
 import { registerAuthRoutes, type AuthOptions } from "./modules/auth/http.js";
 
 interface RequestLog {
@@ -17,6 +19,7 @@ interface RequestLog {
 
 interface AppOptions {
   auth?: AuthOptions;
+  chats?: ChatStore;
   isReady: () => Promise<boolean>;
   writeRequestLog: (record: RequestLog) => void;
 }
@@ -42,7 +45,12 @@ const handleError: ErrorRequestHandler = (
   response.status(500).json({ status: "error" });
 };
 
-export function createApp({ auth, isReady, writeRequestLog }: AppOptions) {
+export function createApp({
+  auth,
+  chats,
+  isReady,
+  writeRequestLog,
+}: AppOptions) {
   const app = express();
   app.disable("x-powered-by");
 
@@ -80,7 +88,10 @@ export function createApp({ auth, isReady, writeRequestLog }: AppOptions) {
     response.status(503).json({ status: "not_ready" });
   });
 
-  if (auth) registerAuthRoutes(app, auth);
+  if (auth) {
+    registerAuthRoutes(app, auth);
+    if (chats) registerChatRoutes(app, chats, auth.tokens);
+  }
   app.use(handleError);
   return app;
 }
