@@ -1,8 +1,11 @@
 import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import mongoose, { type Connection } from "mongoose";
 import { createClient, type RedisClientType } from "redis";
 import request from "supertest";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { createApp } from "../../src/app.js";
+import { createGuestSessions } from "../../src/modules/auth/guests.js";
+import { createAppTokens } from "../../src/modules/auth/tokens.js";
 import {
   googleConfiguration,
   registerOidcRoutes,
@@ -23,6 +26,8 @@ const idTokenHeader = Buffer.from(
 
 let redis: RedisClientType | undefined;
 const redisUrl = process.env.TEST_OIDC_REDIS_URL;
+const mongoUrl = process.env.TEST_AUTH_MONGODB_URI;
+const signingKey = new Uint8Array(32).fill(12);
 const keys = new Set<string>();
 
 beforeAll(async () => {
@@ -45,7 +50,7 @@ afterAll(async () => {
   if (redis?.isOpen) await redis.close();
 });
 
-function fixture() {
+function fixture(mongo?: Connection) {
   const transactions = new Map<string, string>();
   const set = vi.fn(async (...args: Parameters<RedisClientType["set"]>) => {
     const [key, value] = args;
@@ -122,7 +127,12 @@ function fixture() {
   vi.stubGlobal("fetch", provider);
 
   const logs: unknown[] = [];
+  const configuration = googleConfiguration(clientId, clientSecret);
+  const store = { set, getDel };
   const app = createApp({
+    ...(mongo && {
+      auth: { mongo, redis: store, callback, configuration, signingKey },
+    }),
     isReady: async () => true,
     writeRequestLog: (entry) => logs.push(entry),
   });
@@ -131,12 +141,14 @@ function fixture() {
       response.json({ subject: identity.sub });
     },
   );
-  registerOidcRoutes(app, {
-    callback,
-    configuration: googleConfiguration(clientId, clientSecret),
-    redis: { set, getDel },
-    onIdentity,
-  });
+  if (!mongo) {
+    registerOidcRoutes(app, {
+      callback,
+      configuration,
+      redis: store,
+      onIdentity,
+    });
+  }
   const client = request(app);
 
   async function login() {
@@ -165,6 +177,8 @@ function fixture() {
         iat: issued,
         exp: issued + 60,
         sub: "fixture-user",
+        email: "fixture@example.test",
+        name: "Fixture User",
         ...claims,
       },
       validSignature,
@@ -281,3 +295,109 @@ it("returns a generic unavailable status when the transaction write fails", asyn
     .expect(503, { status: "auth_unavailable" });
   expect(response.get("Set-Cookie")).toBeUndefined();
 });
+
+it.runIf(Boolean(redisUrl && mongoUrl))(
+  "persists login and enforces refresh, logout, origin, and guest boundaries",
+  async () => {
+    if (!mongoUrl || !redis)
+      throw new Error("Expected disposable auth services");
+    const mongo = await mongoose
+      .createConnection(mongoUrl, {
+        dbName: "m1_auth_" + randomUUID().replaceAll("-", ""),
+        serverSelectionTimeoutMS: 3000,
+      })
+      .asPromise();
+    try {
+      const { client, login, authorize } = fixture(mongo);
+      async function signIn() {
+        const { cookie, destination } = await login();
+        const response = await client
+          .get(authorize(destination))
+          .set("Cookie", cookie.split(";")[0] ?? "")
+          .expect(200);
+        const body: unknown = response.body;
+        const accessToken =
+          body && typeof body === "object" && "accessToken" in body
+            ? body.accessToken
+            : undefined;
+        const refreshCookie = response
+          .get("Set-Cookie")
+          ?.find((value) => value.startsWith("__Host-messaging-refresh="));
+        if (typeof accessToken !== "string" || !refreshCookie) {
+          throw new Error("Expected an app session");
+        }
+        expect(refreshCookie).toContain("HttpOnly; Secure; SameSite=Strict");
+        return {
+          authorization: "Bearer " + accessToken,
+          refreshCookie: refreshCookie.split(";")[0] ?? "",
+        };
+      }
+
+      const session = await signIn();
+      await client
+        .get("/me")
+        .set("Authorization", session.authorization)
+        .expect(200);
+      await client
+        .post("/auth/refresh")
+        .set("Origin", "http://untrusted.example.test")
+        .set("Cookie", session.refreshCookie)
+        .expect(403);
+
+      const refresh = () =>
+        client
+          .post("/auth/refresh")
+          .set("Origin", origin)
+          .set("Cookie", session.refreshCookie);
+      const attempts = await Promise.all([refresh(), refresh()]);
+      expect(attempts.map(({ status }) => status).sort()).toEqual([200, 401]);
+      const rotatedCookie = attempts
+        .find(({ status }) => status === 200)
+        ?.get("Set-Cookie")?.[0]
+        ?.split(";")[0];
+      if (!rotatedCookie) throw new Error("Expected rotated cookie");
+      await client
+        .post("/auth/refresh")
+        .set("Origin", origin)
+        .set("Cookie", rotatedCookie)
+        .expect(401);
+      await client
+        .get("/me")
+        .set("Authorization", session.authorization)
+        .expect(200);
+
+      const logout = await signIn();
+      await client
+        .post("/auth/logout")
+        .set("Origin", origin)
+        .set("Authorization", logout.authorization)
+        .expect(204);
+      await client
+        .post("/auth/refresh")
+        .set("Origin", origin)
+        .set("Cookie", logout.refreshCookie)
+        .expect(401);
+
+      const guests = createGuestSessions(
+        redis,
+        createAppTokens(origin, signingKey),
+      );
+      const guest = await guests.issue(
+        "ABCDEFG2",
+        new Date(Date.now() + 60000),
+      );
+      try {
+        await client
+          .get("/me")
+          .set("Authorization", "Bearer " + guest.token)
+          .expect(401);
+        expect(await mongo.collection("users").countDocuments()).toBe(1);
+      } finally {
+        await guests.revoke(guest);
+      }
+    } finally {
+      await mongo.dropDatabase();
+      await mongo.destroy();
+    }
+  },
+);

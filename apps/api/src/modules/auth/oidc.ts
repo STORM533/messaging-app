@@ -2,15 +2,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { type Express, type RequestHandler } from "express";
 import * as oidc from "openid-client";
 import type { RedisClientType } from "redis";
+import { authCookieOptions, readCookie } from "./cookies.js";
 
 const transactionCookie = "__Host-messaging-oidc";
 const transactionLifetime = 5 * 60;
-const cookieOptions = {
-  path: "/",
-  httpOnly: true,
-  secure: true,
-  sameSite: "lax",
-} as const;
 const randomToken = /^[A-Za-z0-9_-]{43}$/;
 const maxCallbackQueryLength = 8192;
 
@@ -55,15 +50,6 @@ function keyFor(binding: string, state: string): string {
     .update(state)
     .digest("hex");
   return `auth:oidc:${digest}`;
-}
-
-function readBinding(header: string | undefined): string | undefined {
-  const values = header
-    ?.split(";")
-    .map((cookie) => cookie.trim())
-    .filter((cookie) => cookie.startsWith(`${transactionCookie}=`));
-  if (values?.length !== 1) return undefined;
-  return values[0]?.slice(transactionCookie.length + 1);
 }
 
 function parseTransaction(value: string): Transaction | undefined {
@@ -133,7 +119,7 @@ export function registerOidcRoutes(
       );
       if (issued !== "OK") throw new Error("OIDC transaction unavailable");
       response.cookie(transactionCookie, binding, {
-        ...cookieOptions,
+        ...authCookieOptions,
         maxAge: transactionLifetime * 1000,
       });
       response.status(302).location(destination.href).end();
@@ -160,7 +146,7 @@ export function registerOidcRoutes(
     returned.search = originalUrl.slice(queryIndex);
     const states = returned.searchParams.getAll("state");
     const state = states[0];
-    const binding = readBinding(request.headers.cookie);
+    const binding = readCookie(request.headers.cookie, transactionCookie);
     if (
       states.length !== 1 ||
       !state ||
@@ -183,7 +169,7 @@ export function registerOidcRoutes(
       reject();
       return;
     }
-    response.clearCookie(transactionCookie, cookieOptions);
+    response.clearCookie(transactionCookie, authCookieOptions);
 
     let identity: oidc.IDToken | undefined;
     try {

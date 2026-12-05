@@ -40,7 +40,7 @@ export function startDatastores(mongoUri: string, redisUrl: string) {
   void connectMongo();
   void redis.connect().catch(() => {});
 
-  return createReadiness(
+  const isReady = createReadiness(
     async () => {
       if (mongo.readyState !== 1 || !mongo.db) return false;
       const result = await mongo.db.admin().ping({ timeoutMS: 750 });
@@ -48,4 +48,5 @@ export function startDatastores(mongoUri: string, redisUrl: string) {
     },
     async () => redis.isReady && (await redis.ping()) === "PONG",
   );
+  return { isReady, mongo, redis };
 }

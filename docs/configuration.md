@@ -4,7 +4,7 @@ The API validates its process environment before starting. Supply secrets throug
 the runtime environment. Local environment files are ignored by Git, and
 `.env.example` provides blank placeholders for connection strings.
 
-| Variable | M0 behavior |
+| Variable | Behavior |
 | --- | --- |
 | `NODE_ENV` | `development`, `test` or `production`. Defaults to `development`. |
 | `PORT` | API listening port. Decimal integer from 1 through 65535. Defaults to 3000. |
@@ -22,5 +22,33 @@ node --env-file=.env --watch --import tsx apps/api/src/server.ts
 
 If a variable is present in both the process environment and the file, the
 process environment takes precedence. Invalid settings are reported by field
-name. OIDC, JWT, guest-room, rate-limit and metrics settings belong to later
-milestones and are not required to start M0.
+name. Google sign-in is enabled when all four authentication variables are set.
+The API starts without auth routes when all four are empty.
+
+## Google sign-in
+
+| Variable | Behavior |
+| --- | --- |
+| `GOOGLE_CLIENT_ID` | Google OAuth web application client ID. |
+| `GOOGLE_CLIENT_SECRET` | Server-only OAuth client secret. |
+| `GOOGLE_CALLBACK_URL` | The exact registered URL. Use `http://localhost:8080/auth/callback` for the default local Compose port and HTTPS on the deployed domain. |
+| `APP_JWT_KEY` | Base64url-encoded 32-byte random key for the app's signed credentials. Keep it stable across app instances and restarts. |
+
+Keep the client secret and JWT key in an ignored, private environment file
+or the deployment's secret store. With a local Compose env file outside
+the checkout, start the stack using:
+
+```sh
+docker compose --env-file /path/to/private/auth.env up --build -d
+```
+
+In the browser, open `http://localhost:8080/auth/login`. A completed
+Google sign-in creates a user and sets a Secure, HttpOnly refresh
+cookie. A browser navigation returns to the web page. The API can then
+issue an in-memory access token through a same-origin `POST /auth/refresh`.
+Access tokens last 15 minutes. Refresh families expire 30 days after
+sign-in, and any replay of a rotated refresh token revokes its family.
+
+To run the integration suite, point `TEST_AUTH_MONGODB_URI` and
+`TEST_OIDC_REDIS_URL` at disposable local services, then run `npm test`.
+The Google issuer is simulated during automated tests.

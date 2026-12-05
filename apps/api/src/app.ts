@@ -4,6 +4,7 @@ import express, {
   type ErrorRequestHandler,
   type RequestHandler,
 } from "express";
+import { registerAuthRoutes, type AuthOptions } from "./modules/auth/http.js";
 
 interface RequestLog {
   event: "http_request";
@@ -15,6 +16,7 @@ interface RequestLog {
 }
 
 interface AppOptions {
+  auth?: AuthOptions;
   isReady: () => Promise<boolean>;
   writeRequestLog: (record: RequestLog) => void;
 }
@@ -40,7 +42,7 @@ const handleError: ErrorRequestHandler = (
   response.status(500).json({ status: "error" });
 };
 
-export function createApp({ isReady, writeRequestLog }: AppOptions) {
+export function createApp({ auth, isReady, writeRequestLog }: AppOptions) {
   const app = express();
   app.disable("x-powered-by");
 
@@ -78,6 +80,7 @@ export function createApp({ isReady, writeRequestLog }: AppOptions) {
     response.status(503).json({ status: "not_ready" });
   });
 
+  if (auth) registerAuthRoutes(app, auth);
   app.use(handleError);
   return app;
 }

@@ -1,4 +1,9 @@
-import mongoose, { Schema, type Connection } from "mongoose";
+import mongoose, {
+  Schema,
+  type Connection,
+  type InferSchemaType,
+  type Types,
+} from "mongoose";
 import type { IDToken } from "openid-client";
 import { z } from "zod";
 
@@ -88,15 +93,26 @@ export function createGoogleUsers(connection: Connection) {
       });
     if (!user) throw new Error("Google identity could not be saved");
 
-    return {
-      id: user._id.toHexString(),
-      email: user.email,
-      displayName: user.displayName,
-      avatar: user.avatar,
-      createdAt: user.createdAt,
-      lastSeenAt: user.lastSeenAt,
-    };
+    return profile(user);
   }
 
-  return { upsert };
+  async function findById(userId: string) {
+    const user = await users.findById(userId).lean().exec();
+    return user ? profile(user) : null;
+  }
+
+  return { upsert, findById };
+}
+
+function profile(
+  user: InferSchemaType<typeof userSchema> & { _id: Types.ObjectId },
+) {
+  return {
+    id: user._id.toHexString(),
+    email: user.email,
+    displayName: user.displayName,
+    avatar: user.avatar,
+    createdAt: user.createdAt,
+    lastSeenAt: user.lastSeenAt,
+  };
 }

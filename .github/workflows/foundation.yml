@@ -14,6 +14,23 @@ jobs:
     name: Lint, types and unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      mongo:
+        image: mongo:8.0.38-noble@sha256:52afee5c058069f3b4c1517eaf65a8326d9f58ce4ef4fd076043b8eab6905112
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --norc --quiet --eval 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      redis:
+        image: redis:8.8.4-alpine@sha256:1273af45b299d2b8b60d0e400d90aa6c2c5b1794f01d6a7ca60ff3ba6e65efb5
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli -e ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - name: Check out source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -34,5 +51,8 @@ jobs:
         run: npm run lint
       - name: Check types
         run: npm run typecheck
-      - name: Run unit tests
+      - name: Run unit and auth integration tests
+        env:
+          TEST_AUTH_MONGODB_URI: mongodb://127.0.0.1:27017
+          TEST_OIDC_REDIS_URL: redis://127.0.0.1:6379
         run: npm test

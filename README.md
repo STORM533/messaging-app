@@ -3,7 +3,8 @@
 This project is building persistent direct and group messaging and temporary
 guest rooms. The current foundation provides a React scaffold, an Express API,
 validated runtime configuration, service health checks and local Compose
-setup. Sign-in, chat and guest-room features come in later milestones.
+setup. The API supports Google sign-in and app sessions. Persistent chat
+and guest rooms are upcoming.
 
 ## Run locally with Compose
 
@@ -25,7 +26,8 @@ docker compose exec -T app node -e 'fetch("http://127.0.0.1:3000/readyz").then(a
 
 The API is live while its HTTP server responds. Readiness requires both
 MongoDB and Redis to respond. Use `docker compose down` to stop the stack
-and keep its MongoDB volume.
+and keep its MongoDB volume. To enable local sign-in, follow the
+[Google configuration instructions](docs/configuration.md#google-sign-in).
 
 ## Develop and verify
 
