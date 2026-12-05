@@ -116,7 +116,7 @@ export function createChatStore(connection: Connection) {
     ) {
       throw new ChatStoreError("not_found");
     }
-    const match = { type: "direct", directKey };
+    const match = { type: "direct" as const, directKey };
     const chat = await chats
       .findOneAndUpdate(
         match,
