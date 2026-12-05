@@ -11,7 +11,10 @@ the runtime environment. Local environment files are ignored by Git, and
 | `MONGODB_URI` | Required MongoDB connection string for the selected database. |
 | `REDIS_URL` | Required Redis URL using `redis:` or `rediss:`. |
 
-Compose provides internal service URLs to the API. For direct development, set
+Compose provides internal service URLs to the API. Its private MongoDB
+service runs a single-member replica set named `rs0`. The one-time
+`mongo-init` service initializes it on the existing data volume so the API
+can use transactions. For direct development, set
 the environment variables before running `npm run dev:api`, or populate an
 ignored `.env` and use Node's explicit env-file startup from the repository
 root:
