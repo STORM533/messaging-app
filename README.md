@@ -47,7 +47,10 @@ persisted server ID. Retry with the same client message ID and body to
 retrieve the original acknowledgement. Use `message:resume` with
 `chatId` and the last seen server ID as `after` for ascending catch-up.
 Merge replay and live events by server ID and order by sequence.
-Messages may contain up to 2,000 UTF-8 bytes.
+Messages may contain up to 2,000 UTF-8 bytes. Use `message:delivered`
+or `message:read` with a chat ID and the last delivered or read server ID.
+History and resume include current receipt cursors, and the chat list
+reports unread counts.
 
 ## Develop and verify
 

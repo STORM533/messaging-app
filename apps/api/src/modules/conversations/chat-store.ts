@@ -5,6 +5,7 @@ import mongoose, {
   type Types,
 } from "mongoose";
 import type { SendMessageInput } from "../messages/message-input.js";
+import { createReceiptStore, type ReceiptState } from "../messages/receipts.js";
 
 const storage = {
   autoCreate: false,
@@ -99,12 +100,14 @@ function messageSummary(message: StoredMessage) {
 export function createChatStore(connection: Connection) {
   const chats = connection.model("Chat", chatSchema, "chats");
   const messages = connection.model("Message", messageSchema, "messages");
+  const receipts = createReceiptStore(connection);
   let indexes: Promise<unknown> | undefined;
 
   function ready() {
     return (indexes ??= Promise.all([
       chats.createIndexes(),
       messages.createIndexes(),
+      receipts.ensureIndexes(),
     ]).catch((error: unknown) => {
       indexes = undefined;
       throw error;
@@ -234,7 +237,20 @@ export function createChatStore(connection: Connection) {
       .sort({ lastMessageAt: -1, _id: -1 })
       .lean()
       .exec();
-    return result.map(chatSummary);
+    const readSequences = await receipts.readSequences(
+      userId,
+      result.map((chat) => chat._id),
+    );
+    return Promise.all(
+      result.map(async (chat) => {
+        const unreadCount = await messages.countDocuments({
+          chatId: chat._id,
+          sequence: { $gt: readSequences.get(chat._id.toHexString()) ?? 0 },
+          senderId: { $ne: userId },
+        });
+        return { ...chatSummary(chat), unreadCount };
+      }),
+    );
   }
 
   async function isMember(userId: string, chatId: string) {
@@ -257,8 +273,13 @@ export function createChatStore(connection: Connection) {
     chatId: string,
     options: HistoryOptions,
   ) {
-    if (!(await isMember(userId, chatId)))
-      throw new ChatStoreError("not_found");
+    await ready();
+    const chat = await chats
+      .findOne({ _id: chatId, members: userId })
+      .select("members")
+      .lean()
+      .exec();
+    if (!chat) throw new ChatStoreError("not_found");
     if (options.before && options.after)
       throw new ChatStoreError("invalid_cursor");
 
@@ -287,11 +308,48 @@ export function createChatStore(connection: Connection) {
       .exec();
     return {
       messages: result.slice(0, options.limit).map(messageSummary),
+      receipts: await receipts.snapshot(chatId, chat.members),
       nextCursor:
         result.length > options.limit
           ? result[options.limit - 1]?._id.toHexString()
           : null,
     };
+  }
+
+  async function recordReceipt(
+    userId: string,
+    chatId: string,
+    messageId: string,
+    state: ReceiptState,
+  ) {
+    await ready();
+    const advance = () =>
+      connection.transaction(async (session) => {
+        const chat = await chats
+          .exists({ _id: chatId, members: userId })
+          .session(session);
+        if (!chat) throw new ChatStoreError("not_found");
+        const message = await messages
+          .findOne({ _id: messageId, chatId })
+          .select("sequence")
+          .session(session)
+          .lean()
+          .exec();
+        if (!message) throw new ChatStoreError("invalid_cursor");
+        return receipts.record(userId, chatId, message, state, session);
+      });
+
+    try {
+      return await advance();
+    } catch (error) {
+      if (
+        error instanceof mongoose.mongo.MongoServerError &&
+        error.code === 11000
+      ) {
+        return advance();
+      }
+      throw error;
+    }
   }
 
   async function send(userId: string, input: SendMessageInput) {
@@ -355,6 +413,7 @@ export function createChatStore(connection: Connection) {
     isMember,
     memberIds,
     history,
+    recordReceipt,
     send,
   };
 }

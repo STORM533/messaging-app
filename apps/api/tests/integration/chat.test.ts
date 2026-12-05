@@ -160,6 +160,68 @@ it.runIf(Boolean(mongoUrl))(
       });
       expect(await mongo.collection("messages").countDocuments()).toBe(2);
 
+      async function unread() {
+        const response = await client
+          .get("/chats")
+          .set("Authorization", "Bearer " + secondToken)
+          .expect(200);
+        const data = z
+          .object({
+            chats: z.array(
+              z.object({ id: z.string(), unreadCount: z.number() }),
+            ),
+          })
+          .parse(response.body);
+        return data.chats.find(({ id }) => id === chatId)?.unreadCount;
+      }
+
+      expect(await unread()).toBe(2);
+      await expect(
+        resumed.timeout(2000).emitWithAck("message:delivered", {
+          chatId,
+          lastDeliveredId: secondAck.serverId,
+        }),
+      ).resolves.toMatchObject({
+        ok: true,
+        lastDeliveredId: secondAck.serverId,
+        lastReadId: null,
+      });
+      expect(await unread()).toBe(2);
+      const receiptEvent = new Promise<unknown>((resolve) => {
+        sender.on("receipt:update", (receipt: unknown) => {
+          const value = z.object({ state: z.string() }).safeParse(receipt);
+          if (value.success && value.data.state === "read") resolve(receipt);
+        });
+      });
+      await expect(
+        resumed.timeout(2000).emitWithAck("message:read", {
+          chatId,
+          lastReadId: secondAck.serverId,
+        }),
+      ).resolves.toMatchObject({ ok: true, lastReadId: secondAck.serverId });
+      await expect(receiptEvent).resolves.toMatchObject({
+        chatId,
+        userId: second,
+        state: "read",
+        lastReadId: secondAck.serverId,
+      });
+      await expect(
+        resumed.timeout(2000).emitWithAck("message:read", {
+          chatId,
+          lastReadId: delivered.id,
+        }),
+      ).resolves.toMatchObject({ ok: true, lastReadId: secondAck.serverId });
+      expect(await unread()).toBe(0);
+      await client
+        .get(`/chats/${chatId}/messages`)
+        .set("Authorization", "Bearer " + firstToken)
+        .expect(200)
+        .expect((response) => {
+          expect(response.body).toMatchObject({
+            receipts: [{ userId: second, lastReadId: secondAck.serverId }],
+          });
+        });
+
       const groupResponse = await client
         .post("/chats")
         .set("Authorization", "Bearer " + firstToken)
