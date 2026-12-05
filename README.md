@@ -50,7 +50,9 @@ Merge replay and live events by server ID and order by sequence.
 Messages may contain up to 2,000 UTF-8 bytes. Use `message:delivered`
 or `message:read` with a chat ID and the last delivered or read server ID.
 History and resume include current receipt cursors, and the chat list
-reports unread counts.
+reports unread counts. Chat members can query per-device online state
+with `presence:get` and send `typing:start` or `typing:stop`. An
+unresponsive device's presence expires within 30 seconds.
 
 ## Develop and verify
 

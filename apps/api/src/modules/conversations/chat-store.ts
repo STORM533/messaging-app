@@ -97,6 +97,25 @@ function messageSummary(message: StoredMessage) {
   };
 }
 
+const durableTransaction = {
+  readPreference: "primary",
+  writeConcern: { w: "majority" },
+} as const;
+
+async function retryDuplicate<Result>(write: () => Promise<Result>) {
+  try {
+    return await write();
+  } catch (error) {
+    if (
+      error instanceof mongoose.mongo.MongoServerError &&
+      error.code === 11000
+    ) {
+      return write();
+    }
+    throw error;
+  }
+}
+
 export function createChatStore(connection: Connection) {
   const chats = connection.model("Chat", chatSchema, "chats");
   const messages = connection.model("Message", messageSchema, "messages");
@@ -268,6 +287,19 @@ export function createChatStore(connection: Connection) {
     return chat?.members.map((member) => member.toHexString()) ?? [];
   }
 
+  async function memberships(userId: string) {
+    await ready();
+    const result = await chats
+      .find({ members: userId })
+      .select("members")
+      .lean()
+      .exec();
+    return result.map((chat) => ({
+      chatId: chat._id.toHexString(),
+      memberIds: chat.members.map((member) => member.toHexString()),
+    }));
+  }
+
   async function history(
     userId: string,
     chatId: string,
@@ -323,7 +355,7 @@ export function createChatStore(connection: Connection) {
     state: ReceiptState,
   ) {
     await ready();
-    const advance = () =>
+    return retryDuplicate(() =>
       connection.transaction(async (session) => {
         const chat = await chats
           .exists({ _id: chatId, members: userId })
@@ -337,19 +369,8 @@ export function createChatStore(connection: Connection) {
           .exec();
         if (!message) throw new ChatStoreError("invalid_cursor");
         return receipts.record(userId, chatId, message, state, session);
-      });
-
-    try {
-      return await advance();
-    } catch (error) {
-      if (
-        error instanceof mongoose.mongo.MongoServerError &&
-        error.code === 11000
-      ) {
-        return advance();
-      }
-      throw error;
-    }
+      }, durableTransaction),
+    );
   }
 
   async function send(userId: string, input: SendMessageInput) {
@@ -357,8 +378,8 @@ export function createChatStore(connection: Connection) {
     const { chatId, clientMsgId, body } = input;
     const membership = { _id: chatId, members: userId };
 
-    return connection.transaction(
-      async (session) => {
+    return retryDuplicate(() =>
+      connection.transaction(async (session) => {
         const chat = await chats.exists(membership).session(session);
         if (!chat) throw new ChatStoreError("not_found");
 
@@ -399,8 +420,7 @@ export function createChatStore(connection: Connection) {
         }).save({ session });
 
         return { message: messageSummary(message), inserted: true };
-      },
-      { readPreference: "primary", writeConcern: { w: "majority" } },
+      }, durableTransaction),
     );
   }
 
@@ -412,6 +432,7 @@ export function createChatStore(connection: Connection) {
     list,
     isMember,
     memberIds,
+    memberships,
     history,
     recordReceipt,
     send,
