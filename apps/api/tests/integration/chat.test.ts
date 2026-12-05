@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import mongoose from "mongoose";
+import { createClient } from "redis";
 import { io, type Socket } from "socket.io-client";
 import request from "supertest";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createApp } from "../../src/app.js";
 import { createAppTokens } from "../../src/modules/auth/tokens.js";
@@ -11,18 +12,22 @@ import { createChatStore } from "../../src/modules/conversations/chat-store.js";
 import { attachChatSocket } from "../../src/modules/conversations/socket.js";
 
 const mongoUrl = process.env.TEST_CHAT_MONGODB_URI;
+const redisUrl = process.env.TEST_OIDC_REDIS_URL;
 const origin = "http://localhost:8080";
 
-it.runIf(Boolean(mongoUrl))(
+it.runIf(Boolean(mongoUrl && redisUrl))(
   "authorizes direct chat and resumes durable messages after a disconnect",
   async () => {
-    if (!mongoUrl) throw new Error("Expected a disposable MongoDB replica set");
+    if (!mongoUrl || !redisUrl)
+      throw new Error("Expected a disposable MongoDB replica set and Redis");
     const mongo = await mongoose
       .createConnection(mongoUrl, {
         dbName: "m2_chat_" + randomUUID().replaceAll("-", ""),
         serverSelectionTimeoutMS: 3000,
       })
       .asPromise();
+    const redis = createClient({ url: redisUrl });
+    await redis.connect();
     const sockets: Socket[] = [];
     const tokens = createAppTokens(origin, new Uint8Array(32).fill(19));
     const chats = createChatStore(mongo);
@@ -41,7 +46,7 @@ it.runIf(Boolean(mongoUrl))(
       writeRequestLog: () => {},
     });
     const server = createServer(app);
-    const gateway = attachChatSocket(server, chats, tokens, origin);
+    const gateway = attachChatSocket(server, chats, tokens, origin, redis);
 
     try {
       const users = Array.from(
@@ -123,6 +128,31 @@ it.runIf(Boolean(mongoUrl))(
       ).rejects.toThrow();
       const sender = await connect(firstToken);
       const receiver = await connect(secondToken);
+      const otherDevice = await connect(secondToken);
+      await vi.waitFor(async () =>
+        expect(await redis.zCard(`presence:${second}`)).toBe(2),
+      );
+      otherDevice.disconnect();
+      await vi.waitFor(async () =>
+        expect(await redis.zCard(`presence:${second}`)).toBe(1),
+      );
+      await expect(
+        sender.timeout(2000).emitWithAck("presence:get", { chatId }),
+      ).resolves.toMatchObject({
+        ok: true,
+        members: expect.arrayContaining([{ userId: second, state: "online" }]),
+      });
+      const typing = new Promise<unknown>((resolve) =>
+        receiver.once("typing:update", resolve),
+      );
+      await expect(
+        sender.timeout(2000).emitWithAck("typing:start", { chatId }),
+      ).resolves.toEqual({ ok: true });
+      await expect(typing).resolves.toEqual({
+        chatId,
+        userId: first,
+        state: "start",
+      });
 
       const firstInput = { chatId, clientMsgId: "fixture-one", body: "first" };
       const live = new Promise<unknown>((resolve) =>
@@ -303,6 +333,7 @@ it.runIf(Boolean(mongoUrl))(
     } finally {
       sockets.forEach((socket) => socket.disconnect());
       await gateway.close();
+      await redis.close();
       await mongo.dropDatabase();
       await mongo.destroy();
     }

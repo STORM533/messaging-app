@@ -33,7 +33,7 @@ const app = createApp({
 });
 const server = createServer(app);
 if (auth && tokens && chats)
-  attachChatSocket(server, chats, tokens, auth.callback.origin);
+  attachChatSocket(server, chats, tokens, auth.callback.origin, redis);
 
 server.listen(port, () => {
   console.log(JSON.stringify({ event: "api_listening", port }));

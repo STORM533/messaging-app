@@ -268,6 +268,19 @@ export function createChatStore(connection: Connection) {
     return chat?.members.map((member) => member.toHexString()) ?? [];
   }
 
+  async function memberships(userId: string) {
+    await ready();
+    const result = await chats
+      .find({ members: userId })
+      .select("members")
+      .lean()
+      .exec();
+    return result.map((chat) => ({
+      chatId: chat._id.toHexString(),
+      memberIds: chat.members.map((member) => member.toHexString()),
+    }));
+  }
+
   async function history(
     userId: string,
     chatId: string,
@@ -412,6 +425,7 @@ export function createChatStore(connection: Connection) {
     list,
     isMember,
     memberIds,
+    memberships,
     history,
     recordReceipt,
     send,

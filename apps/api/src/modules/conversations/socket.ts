@@ -1,9 +1,11 @@
 import type { Server as HttpServer } from "node:http";
 import { Server } from "socket.io";
+import type { RedisClientType } from "redis";
 import { z } from "zod";
 import type { AppTokens } from "../auth/tokens.js";
 import { objectId, sendMessageInput } from "../messages/message-input.js";
 import type { ReceiptState } from "../messages/receipts.js";
+import { createPresence } from "../presence/presence.js";
 import { ChatStoreError, type ChatStore } from "./chat-store.js";
 
 const handshake = z.object({ token: z.string().min(1).max(4096) });
@@ -12,6 +14,8 @@ const resumeInput = z.strictObject({
   after: objectId,
   limit: z.int().min(1).max(100).default(50),
 });
+
+const chatInput = z.strictObject({ chatId: objectId });
 
 const deliveredInput = z.strictObject({
   chatId: objectId,
@@ -37,6 +41,11 @@ type Page = Awaited<ReturnType<ChatStore["history"]>>;
 type Message = Awaited<ReturnType<ChatStore["send"]>>["message"];
 type Receipt = Omit<Awaited<ReturnType<ChatStore["recordReceipt"]>>, "changed">;
 
+interface PresenceState {
+  userId: string;
+  state: "online" | "offline";
+}
+
 interface MessageAck {
   clientMsgId: string;
   serverId: string;
@@ -48,12 +57,21 @@ interface ClientEvents {
   "message:resume": PayloadListener<Page & { ok: true }>;
   "message:delivered": PayloadListener<Receipt & { ok: true }>;
   "message:read": PayloadListener<Receipt & { ok: true }>;
+  "presence:get": PayloadListener<{ ok: true; members: PresenceState[] }>;
+  "typing:start": PayloadListener<{ ok: true }>;
+  "typing:stop": PayloadListener<{ ok: true }>;
 }
 
 interface ServerEvents {
   "message:ack": (ack: MessageAck) => void;
   "message:new": (message: Message) => void;
   "receipt:update": (receipt: Receipt) => void;
+  "presence:update": (presence: PresenceState & { chatId: string }) => void;
+  "typing:update": (typing: {
+    chatId: string;
+    userId: string;
+    state: "start" | "stop";
+  }) => void;
   error: (failure: Failure) => void;
 }
 
@@ -73,7 +91,9 @@ export function attachChatSocket(
   chats: ChatStore,
   tokens: AppTokens,
   trustedOrigin: string,
+  redis: Pick<RedisClientType, "eval">,
 ) {
+  const presence = createPresence(redis);
   const io = new Server<
     ClientEvents,
     ServerEvents,
@@ -111,7 +131,31 @@ export function attachChatSocket(
       () => socket.disconnect(true),
       Math.max(0, expiresAt - Date.now()),
     );
-    socket.once("disconnect", () => clearTimeout(expiry));
+    async function updatePresence(action: "touch" | "leave") {
+      const state = await presence[action](userId, socket.id);
+      if (!state.changed) return;
+      const memberships = await chats.memberships(userId);
+      for (const { chatId, memberIds } of memberships) {
+        namespace.to(memberIds.map(deliveryRoom)).emit("presence:update", {
+          chatId,
+          userId,
+          state: state.online ? "online" : "offline",
+        });
+      }
+    }
+
+    function onPacket(packet: { type: string }) {
+      if (packet.type === "pong" && socket.connected) {
+        void updatePresence("touch").catch(() => {});
+      }
+    }
+
+    socket.conn.on("packet", onPacket);
+    socket.once("disconnect", () => {
+      clearTimeout(expiry);
+      socket.conn.off("packet", onPacket);
+      void updatePresence("leave").catch(() => {});
+    });
     socket.use((_event, next) => {
       if (Date.now() >= expiresAt) {
         next(new Error("unauthorized"));
@@ -122,8 +166,13 @@ export function attachChatSocket(
     });
     socket.on("error", () => {});
 
-    Promise.resolve(socket.join(deliveryRoom(userId))).catch(() =>
-      socket.disconnect(true),
+    Promise.resolve(socket.join(deliveryRoom(userId))).then(
+      () => {
+        if (socket.connected) void updatePresence("touch").catch(() => {});
+      },
+      () => {
+        socket.disconnect(true);
+      },
     );
 
     function report(
@@ -133,6 +182,59 @@ export function attachChatSocket(
       if (typeof reply === "function") reply(error);
       else socket.emit("error", error);
     }
+
+    socket.on("presence:get", async (payload, reply) => {
+      const input = chatInput.safeParse(payload);
+      if (!input.success || typeof reply !== "function") {
+        report(reply, { ok: false, code: "invalid_request" });
+        return;
+      }
+      try {
+        const members = await chats.memberIds(userId, input.data.chatId);
+        if (!members.length) {
+          reply({ ok: false, code: "not_found" });
+          return;
+        }
+        const states = await Promise.all(
+          members.map(async (id): Promise<PresenceState> => ({
+            userId: id,
+            state: (await presence.read(id)).online ? "online" : "offline",
+          })),
+        );
+        reply({ ok: true, members: states });
+      } catch (error) {
+        reply(failure(error));
+      }
+    });
+
+    function typing(state: "start" | "stop"): PayloadListener<{ ok: true }> {
+      return async (payload, reply) => {
+        const input = chatInput.safeParse(payload);
+        if (!input.success) {
+          report(reply, { ok: false, code: "invalid_request" });
+          return;
+        }
+        const { chatId } = input.data;
+        try {
+          const members = await chats.memberIds(userId, chatId);
+          if (!members.length) {
+            report(reply, { ok: false, code: "not_found" });
+            return;
+          }
+          socket.to(members.map(deliveryRoom)).emit("typing:update", {
+            chatId,
+            userId,
+            state,
+          });
+          if (typeof reply === "function") reply({ ok: true });
+        } catch (error) {
+          report(reply, failure(error));
+        }
+      };
+    }
+
+    socket.on("typing:start", typing("start"));
+    socket.on("typing:stop", typing("stop"));
 
     socket.on("message:send", async (payload, reply) => {
       const input = sendMessageInput.safeParse(payload);
