@@ -52,6 +52,7 @@ issue an in-memory access token through a same-origin `POST /auth/refresh`.
 Access tokens last 15 minutes. Refresh families expire 30 days after
 sign-in, and any replay of a rotated refresh token revokes its family.
 
-To run the integration suite, point `TEST_AUTH_MONGODB_URI` and
-`TEST_OIDC_REDIS_URL` at disposable local services, then run `npm test`.
-The Google issuer is simulated during automated tests.
+To run the integration suites, point `TEST_AUTH_MONGODB_URI` and
+`TEST_OIDC_REDIS_URL` at disposable local services. Set
+`TEST_CHAT_MONGODB_URI` to a disposable MongoDB replica set, then run
+`npm test`. The Google issuer is simulated during automated tests.

@@ -131,7 +131,13 @@ function fixture(mongo?: Connection) {
   const store = { set, getDel };
   const app = createApp({
     ...(mongo && {
-      auth: { mongo, redis: store, callback, configuration, signingKey },
+      auth: {
+        mongo,
+        redis: store,
+        callback,
+        configuration,
+        tokens: createAppTokens(origin, signingKey),
+      },
     }),
     isReady: async () => true,
     writeRequestLog: (entry) => logs.push(entry),

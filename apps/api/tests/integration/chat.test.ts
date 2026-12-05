@@ -1,0 +1,169 @@
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import mongoose from "mongoose";
+import { io, type Socket } from "socket.io-client";
+import request from "supertest";
+import { expect, it } from "vitest";
+import { z } from "zod";
+import { createApp } from "../../src/app.js";
+import { createAppTokens } from "../../src/modules/auth/tokens.js";
+import { createChatStore } from "../../src/modules/conversations/chat-store.js";
+import { attachChatSocket } from "../../src/modules/conversations/socket.js";
+
+const mongoUrl = process.env.TEST_CHAT_MONGODB_URI;
+const origin = "http://localhost:8080";
+
+it.runIf(Boolean(mongoUrl))(
+  "authorizes direct chat and resumes durable messages after a disconnect",
+  async () => {
+    if (!mongoUrl) throw new Error("Expected a disposable MongoDB replica set");
+    const mongo = await mongoose
+      .createConnection(mongoUrl, {
+        dbName: "m2_chat_" + randomUUID().replaceAll("-", ""),
+        serverSelectionTimeoutMS: 3000,
+      })
+      .asPromise();
+    const sockets: Socket[] = [];
+    const tokens = createAppTokens(origin, new Uint8Array(32).fill(19));
+    const chats = createChatStore(mongo);
+    const app = createApp({
+      auth: {
+        callback: new URL("/auth/callback", origin),
+        configuration: async () => {
+          throw new Error("Unused OIDC fixture");
+        },
+        mongo,
+        redis: { set: async () => null, getDel: async () => null },
+        tokens,
+      },
+      chats,
+      isReady: async () => true,
+      writeRequestLog: () => {},
+    });
+    const server = createServer(app);
+    const gateway = attachChatSocket(server, chats, tokens, origin);
+
+    try {
+      const users = Array.from(
+        { length: 3 },
+        () => new mongoose.Types.ObjectId(),
+      );
+      const [first, second, outsider] = users.map((id) => id.toHexString());
+      if (!first || !second || !outsider)
+        throw new Error("Expected fixture users");
+      await mongo.collection("users").insertMany(users.map((_id) => ({ _id })));
+      const [firstToken, secondToken, outsiderToken] = await Promise.all(
+        [first, second, outsider].map((userId) =>
+          tokens.issueAccess({ userId, familyId: randomUUID() }),
+        ),
+      );
+      if (!firstToken || !secondToken || !outsiderToken)
+        throw new Error("Expected fixture tokens");
+      const guest = await tokens.issueGuest(
+        { guestId: randomUUID(), roomCode: "ABCDEFG2" },
+        new Date(Date.now() + 60_000),
+      );
+      await new Promise<void>((resolve) =>
+        server.listen(0, "127.0.0.1", resolve),
+      );
+      const address = server.address();
+      if (!address || typeof address === "string")
+        throw new Error("Expected a TCP address");
+
+      const port = address.port;
+
+      async function connect(token: string, requestOrigin = origin) {
+        const socket = io(`http://127.0.0.1:${port}/chat`, {
+          auth: { token },
+          transports: ["websocket"],
+          extraHeaders: { Origin: requestOrigin },
+          reconnection: false,
+          autoConnect: false,
+          timeout: 1000,
+        });
+        sockets.push(socket);
+        await new Promise<void>((resolve, reject) => {
+          socket.once("connect", resolve);
+          socket.once("connect_error", reject);
+          socket.connect();
+        });
+        return socket;
+      }
+
+      const client = request(server);
+      await client
+        .get("/chats")
+        .set("Authorization", "Bearer " + guest)
+        .expect(401);
+      const created = await client
+        .post("/chats")
+        .set("Authorization", "Bearer " + firstToken)
+        .send({ type: "direct", participantId: second })
+        .expect(200);
+      const parsed = z.object({ id: z.string() }).parse(created.body);
+      const chatId = parsed.id;
+      await client
+        .get("/chats")
+        .set("Authorization", "Bearer " + secondToken)
+        .expect(200)
+        .expect(({ body }) => {
+          const list = z
+            .object({ chats: z.array(z.object({ id: z.string() })) })
+            .parse(body);
+          expect(list.chats.map(({ id }) => id)).toContain(chatId);
+        });
+      await client
+        .get(`/chats/${chatId}/messages`)
+        .set("Authorization", "Bearer " + outsiderToken)
+        .expect(404);
+
+      await expect(connect(guest)).rejects.toThrow("unauthorized");
+      await expect(
+        connect(firstToken, "http://untrusted.example.test"),
+      ).rejects.toThrow();
+      const sender = await connect(firstToken);
+      const receiver = await connect(secondToken);
+
+      const firstInput = { chatId, clientMsgId: "fixture-one", body: "first" };
+      const live = new Promise<unknown>((resolve) =>
+        receiver.once("message:new", resolve),
+      );
+      sender.emit("message:send", firstInput);
+      const delivered = z
+        .object({ id: z.string(), sequence: z.literal(1) })
+        .parse(await live);
+      await expect(
+        sender.timeout(2000).emitWithAck("message:send", firstInput),
+      ).resolves.toMatchObject({ ok: true, serverId: delivered.id });
+
+      receiver.disconnect();
+      const secondInput = {
+        chatId,
+        clientMsgId: "fixture-two",
+        body: "second",
+      };
+      const secondAck = z
+        .object({ ok: z.literal(true), serverId: z.string() })
+        .parse(
+          await sender.timeout(2000).emitWithAck("message:send", secondInput),
+        );
+
+      const resumed = await connect(secondToken);
+      await expect(
+        resumed
+          .timeout(2000)
+          .emitWithAck("message:resume", { chatId, after: delivered.id }),
+      ).resolves.toMatchObject({
+        ok: true,
+        messages: [{ id: secondAck.serverId, sequence: 2 }],
+        nextCursor: null,
+      });
+      expect(await mongo.collection("messages").countDocuments()).toBe(2);
+    } finally {
+      sockets.forEach((socket) => socket.disconnect());
+      await gateway.close();
+      await mongo.dropDatabase();
+      await mongo.destroy();
+    }
+  },
+);

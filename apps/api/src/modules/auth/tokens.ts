@@ -11,6 +11,7 @@ const refreshAudience = "messaging:refresh";
 const guestAudience = "messaging:guest";
 const userSubject = z.string().regex(/^[\da-f]{24}$/);
 const userClaims = z.object({ sub: userSubject, family: z.uuidv4() });
+const accessClaims = userClaims.extend({ exp: z.int().positive() });
 const refreshClaims = userClaims.extend({ version: z.int().min(0) });
 const guestClaims = z.object({
   sub: z.uuidv4(),
@@ -84,11 +85,15 @@ export function createAppTokens(issuer: string, signingKey: Uint8Array) {
     },
 
     async readAccess(value: string) {
-      const result = userClaims.safeParse(
+      const result = accessClaims.safeParse(
         await verify(value, userAudience, accessLifetime),
       );
       if (result.success) {
-        return { userId: result.data.sub, familyId: result.data.family };
+        return {
+          userId: result.data.sub,
+          familyId: result.data.family,
+          expiresAt: result.data.exp * 1000,
+        };
       }
     },
 
@@ -142,3 +147,11 @@ export function createAppTokens(issuer: string, signingKey: Uint8Array) {
 }
 
 export type AppTokens = ReturnType<typeof createAppTokens>;
+
+export function readUserBearer(
+  tokens: AppTokens,
+  authorization: string | undefined,
+) {
+  const value = authorization?.match(/^Bearer (\S+)$/i)?.[1];
+  return value ? tokens.readAccess(value) : Promise.resolve(undefined);
+}

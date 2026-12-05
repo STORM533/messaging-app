@@ -161,6 +161,16 @@ export function createChatStore(connection: Connection) {
     return Boolean(await chats.exists({ _id: chatId, members: userId }));
   }
 
+  async function memberIds(userId: string, chatId: string) {
+    await ready();
+    const chat = await chats
+      .findOne({ _id: chatId, members: userId })
+      .select("members")
+      .lean()
+      .exec();
+    return chat?.members.map((member) => member.toHexString()) ?? [];
+  }
+
   async function history(
     userId: string,
     chatId: string,
@@ -255,7 +265,7 @@ export function createChatStore(connection: Connection) {
     );
   }
 
-  return { createDirect, list, isMember, history, send };
+  return { createDirect, list, isMember, memberIds, history, send };
 }
 
 export type ChatStore = ReturnType<typeof createChatStore>;

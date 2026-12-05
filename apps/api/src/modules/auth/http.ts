@@ -1,11 +1,11 @@
-import type { Express, Request, RequestHandler, Response } from "express";
+import type { Express, RequestHandler, Response } from "express";
 import type { Connection } from "mongoose";
 import type { Configuration } from "openid-client";
 import type { RedisClientType } from "redis";
 import { authCookieOptions, readCookie } from "./cookies.js";
 import { registerOidcRoutes } from "./oidc.js";
 import { createSessions } from "./sessions.js";
-import { createAppTokens } from "./tokens.js";
+import { readUserBearer, type AppTokens } from "./tokens.js";
 import { createGoogleUsers, InvalidGoogleIdentity } from "./users.js";
 
 const refreshCookie = "__Host-messaging-refresh";
@@ -13,7 +13,7 @@ const refreshCookie = "__Host-messaging-refresh";
 export interface AuthOptions {
   callback: URL;
   configuration: () => Promise<Configuration>;
-  signingKey: Uint8Array;
+  tokens: AppTokens;
   mongo: Connection;
   redis: Pick<RedisClientType, "set" | "getDel">;
 }
@@ -37,7 +37,7 @@ function unauthorized(response: Response) {
 
 export function registerAuthRoutes(app: Express, options: AuthOptions) {
   const trustedOrigin = options.callback.origin;
-  const tokens = createAppTokens(trustedOrigin, options.signingKey);
+  const tokens = options.tokens;
   const sessions = createSessions(options.mongo, tokens);
   const users = createGoogleUsers(options.mongo);
 
@@ -48,11 +48,6 @@ export function registerAuthRoutes(app: Express, options: AuthOptions) {
     }
     next();
   };
-
-  async function readUser(request: Request) {
-    const token = request.get("Authorization")?.match(/^Bearer (\S+)$/i)?.[1];
-    if (token) return tokens.readAccess(token);
-  }
 
   registerOidcRoutes(app, {
     callback: options.callback,
@@ -99,7 +94,7 @@ export function registerAuthRoutes(app: Express, options: AuthOptions) {
     noStore,
     requireOrigin,
     async (request, response) => {
-      const user = await readUser(request);
+      const user = await readUserBearer(tokens, request.get("Authorization"));
       if (!user) {
         unauthorized(response);
         return;
@@ -114,7 +109,7 @@ export function registerAuthRoutes(app: Express, options: AuthOptions) {
   );
 
   app.get("/me", noStore, async (request, response) => {
-    const user = await readUser(request);
+    const user = await readUserBearer(tokens, request.get("Authorization"));
     const profile = user ? await users.findById(user.userId) : null;
     if (!profile) {
       unauthorized(response);
