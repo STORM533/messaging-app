@@ -25,7 +25,10 @@ const chatSchema = new Schema(
   },
   storage,
 );
-chatSchema.index({ directKey: 1 }, { unique: true });
+chatSchema.index(
+  { directKey: 1 },
+  { unique: true, partialFilterExpression: { type: "direct" } },
+);
 chatSchema.index({ members: 1, lastMessageAt: -1, _id: -1 });
 
 const messageSchema = new Schema(
@@ -113,7 +116,7 @@ export function createChatStore(connection: Connection) {
     ) {
       throw new ChatStoreError("not_found");
     }
-    const match = { directKey };
+    const match = { type: "direct", directKey };
     const chat = await chats
       .findOneAndUpdate(
         match,
