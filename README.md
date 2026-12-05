@@ -4,7 +4,7 @@ This project is building persistent direct and group messaging and temporary
 guest rooms. The current foundation provides a React scaffold, an Express API,
 validated runtime configuration, service health checks and local Compose
 setup. The API supports Google sign-in, app sessions, and persistent
-direct chat. The web UI and guest rooms are upcoming.
+direct and group chat. The web UI and guest rooms are upcoming.
 
 ## Run locally with Compose
 
@@ -29,12 +29,16 @@ MongoDB and Redis to respond. Use `docker compose down` to stop the stack
 and keep its MongoDB volume. To enable local sign-in, follow the
 [Google configuration instructions](docs/configuration.md#google-sign-in).
 
-## Persistent direct chat
+## Persistent chat
 
 Authenticated users can create a direct chat with `POST /chats` using
 a body with `type: "direct"` and a `participantId`. `GET /chats`
 lists the caller's chats. `GET /chats/:id/messages` returns newest-first
 history with an optional `before` message ID and a `limit` up to 100.
+Create a group using `type: "group"`, `name`, and `participantIds`.
+The group cap is 50 members, including its creator. Only the creator
+can add members with `POST /chats/:id/members` and remove them with
+`DELETE /chats/:id/members/:userId`.
 
 Socket.IO clients connect to the `/chat` namespace over WebSocket with
 an app access token in the handshake. Send `message:send` with
