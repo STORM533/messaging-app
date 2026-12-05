@@ -14,6 +14,10 @@ services:
       PORT: "3000"
       MONGODB_URI: mongodb://mongo:27017/messaging_app
       REDIS_URL: redis://redis:6379
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_CALLBACK_URL: ${GOOGLE_CALLBACK_URL:-}
+      APP_JWT_KEY: ${APP_JWT_KEY:-}
     depends_on:
       - mongo
       - redis
