@@ -3,6 +3,8 @@ x-restricted-service: &restricted-service
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
 
+x-mongo-image: &mongo-image mongo:8.0.38-noble@sha256:52afee5c058069f3b4c1517eaf65a8326d9f58ce4ef4fd076043b8eab6905112
+
 services:
   app:
     <<: *restricted-service
@@ -12,15 +14,17 @@ services:
     environment:
       NODE_ENV: production
       PORT: "3000"
-      MONGODB_URI: mongodb://mongo:27017/messaging_app
+      MONGODB_URI: mongodb://mongo:27017/messaging_app?replicaSet=rs0
       REDIS_URL: redis://redis:6379
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       GOOGLE_CALLBACK_URL: ${GOOGLE_CALLBACK_URL:-}
       APP_JWT_KEY: ${APP_JWT_KEY:-}
     depends_on:
-      - mongo
-      - redis
+      mongo-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
     networks:
       - edge
       - data
@@ -40,9 +44,9 @@ services:
 
   mongo:
     <<: *restricted-service
-    image: mongo:8.0.38-noble@sha256:52afee5c058069f3b4c1517eaf65a8326d9f58ce4ef4fd076043b8eab6905112
+    image: *mongo-image
     user: "999:999"
-    command: [mongod, --bind_ip_all, --nounixsocket, --wiredTigerCacheSizeGB, "0.25"]
+    command: [mongod, --bind_ip_all, --nounixsocket, --wiredTigerCacheSizeGB, "0.25", --replSet, rs0]
     volumes:
       - mongo-data:/data/db
     tmpfs:
@@ -65,6 +69,46 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
+
+  mongo-init:
+    <<: *restricted-service
+    image: *mongo-image
+    user: "999:999"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    command:
+      - mongosh
+      - mongodb://mongo:27017/admin?directConnection=true
+      - --norc
+      - --quiet
+      - --eval
+      - |
+        const expected = { _id: "rs0", members: [{ _id: 0, host: "mongo:27017" }] };
+        let reply;
+        try {
+          reply = db.adminCommand({ replSetGetConfig: 1 });
+        } catch (error) {
+          if (error.code !== 94) throw error;
+          const result = db.adminCommand({ replSetInitiate: expected });
+          quit(result.ok === 1 ? 0 : 1);
+        }
+        const config = reply.config;
+        if (
+          reply.ok !== 1 ||
+          config._id !== expected._id ||
+          config.members.length !== 1 ||
+          config.members[0].host !== expected.members[0].host
+        ) {
+          throw new Error("MongoDB replica-set configuration differs from local Compose");
+        }
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,uid=999,gid=999,mode=0700
+    networks:
+      - data
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 64
 
   redis:
     <<: *restricted-service
