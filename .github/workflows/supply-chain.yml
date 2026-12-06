@@ -1,0 +1,147 @@
+name: Supply chain
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies-and-secrets:
+    name: Dependency audit and secret history
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan all commits reachable from the checked-out revision
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tgz' | sha256sum -c -
+          tar -xzf gitleaks.tgz gitleaks
+          ./gitleaks git --redact=100 --no-banner --log-opts='--full-history -m HEAD' "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Audit locked production and development dependencies
+        run: |
+          npm install --global --ignore-scripts --no-audit --no-fund npm@12.2.1
+          npm audit --include=dev --audit-level=high
+
+  codeql:
+    name: CodeQL JavaScript and TypeScript
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Analyze source with the bundled security-extended queries
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o codeql.tar.zst https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.27.6/codeql-bundle-javascript-linux64.tar.zst
+          echo '872a02eaa11b6ed6dac33796d1b964827d12ab93582db5479de579ea8f6a3539  codeql.tar.zst' | sha256sum -c -
+          tar --zstd -xf codeql.tar.zst
+          ./codeql/codeql database create --language=javascript-typescript --source-root="$GITHUB_WORKSPACE" codeql-db
+          ./codeql/codeql database analyze codeql-db codeql/javascript-queries:codeql-suites/javascript-security-extended.qls \
+            --threads=2 --format=sarifv2.1.0 --output=codeql.sarif
+      - name: Validate SARIF and reject high or critical CodeQL results
+        working-directory: ${{ runner.temp }}
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("codeql.sarif").read_text())
+          if report["version"] != "2.1.0" or len(report["runs"]) != 1:
+              raise SystemExit("Expected one SARIF 2.1.0 run")
+          run = report["runs"][0]
+          driver = run["tool"]["driver"]
+          if driver["name"] != "CodeQL" or not isinstance(run["results"], list):
+              raise SystemExit("Expected CodeQL results")
+          if not run["invocations"] or not all(i["executionSuccessful"] for i in run["invocations"]):
+              raise SystemExit("CodeQL invocation did not succeed")
+          rules = {rule["id"]: rule for rule in driver["rules"]}
+          scores = {
+              rule_id: float(rule["properties"]["security-severity"])
+              for rule_id, rule in rules.items()
+              if "security-severity" in rule["properties"]
+          }
+          if not any(7 <= score <= 10 for score in scores.values()):
+              raise SystemExit("Expected rules with high or critical security severity")
+          blocking = 0
+          for result in run["results"]:
+              rule_id = result["ruleId"]
+              if rule_id not in rules:
+                  raise SystemExit("CodeQL result references an unknown rule")
+              if "security" in rules[rule_id]["properties"].get("tags", []) and rule_id not in scores:
+                  raise SystemExit(f"Missing security severity for {rule_id}")
+              if rule_id in scores and scores[rule_id] >= 7:
+                  location = result["locations"][0]["physicalLocation"]
+                  print(rule_id, scores[rule_id], json.dumps(location["artifactLocation"]["uri"]),
+                        "line", location.get("region", {}).get("startLine", "?"))
+                  blocking += 1
+          print(f"Checked {len(rules)} rules and {len(run['results'])} results, {blocking} high/critical")
+          raise SystemExit(1 if blocking else 0)
+          PY
+
+  trivy:
+    name: Trivy (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [filesystem, api, nginx]
+    env:
+      TARGET: ${{ matrix.target }}
+      IMAGE: messaging-ci-${{ matrix.target }}:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install verified Trivy binary
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o trivy.tgz https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
+          echo 'c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  trivy.tgz' | sha256sum -c -
+          tar -xzf trivy.tgz trivy
+      - name: Scan source dependencies and configuration
+        if: matrix.target == 'filesystem'
+        run: |
+          "$RUNNER_TEMP/trivy" fs --no-progress --scanners vuln,misconfig --include-dev-deps \
+            --severity HIGH,CRITICAL --exit-code 1 .
+      - name: Build the runtime image
+        if: matrix.target != 'filesystem'
+        run: docker build --target "$TARGET" --tag "$IMAGE" .
+      - name: Generate and verify SPDX SBOM
+        if: matrix.target != 'filesystem'
+        working-directory: ${{ runner.temp }}
+        env:
+          SYFT_CHECK_FOR_APP_UPDATE: "false"
+        run: |
+          curl -fsSL --retry 3 -o syft.tgz https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz
+          echo 'ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b  syft.tgz' | sha256sum -c -
+          tar -xzf syft.tgz syft
+          ./syft scan "docker:$IMAGE" -o "spdx-json=$TARGET.spdx.json"
+          jq -e '.spdxVersion == "SPDX-2.3" and (.packages | type == "array" and length > 0)' "$TARGET.spdx.json"
+      - name: Save image SBOM
+        if: matrix.target != 'filesystem'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ matrix.target }}-${{ github.sha }}
+          path: ${{ runner.temp }}/${{ matrix.target }}.spdx.json
+          if-no-files-found: error
+      - name: Scan the local runtime image
+        if: matrix.target != 'filesystem'
+        run: |
+          "$RUNNER_TEMP/trivy" image --image-src docker --no-progress --scanners vuln \
+            --severity HIGH,CRITICAL --exit-code 1 "$IMAGE"
