@@ -90,6 +90,12 @@ deletes the room, history, and guest identities. Guests need no account.
 The app reports closure through `room:closed`. The `typing:start` and
 `typing:stop` events notify the other room participants.
 
+## Monitor the local stack
+
+The optional monitoring overlay collects metrics from all three replicas and
+provides a Grafana dashboard. See the [monitoring guide](docs/monitoring.md)
+for startup, metric definitions, and alert settings.
+
 ## Develop and verify
 
 Use Node.js `24.22.1` (see `.nvmrc`) and npm `12.2.1`. The repository
