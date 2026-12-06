@@ -450,11 +450,31 @@ textarea {
 .older {
   align-self: start;
 }
-.mobile-drawer {
+.mobile-drawer,
+.drawer-close,
+.drawer-backdrop {
   display: none;
 }
 
 @media (max-width: 760px) {
+  .app-shell:has(.workspace) {
+    height: 100vh;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+  }
+  .content:has(.workspace) {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    width: 100%;
+  }
+  .content > div:has(.room-workspace):not([hidden]) {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
   .topbar {
     gap: 0.45rem;
   }
@@ -463,13 +483,39 @@ textarea {
     margin-left: 0;
   }
   .workspace {
+    position: relative;
+    flex: 1;
     grid-template-columns: minmax(0, 1fr);
-    min-height: 73vh;
+    grid-template-rows: minmax(0, 1fr);
+    min-height: 0;
   }
   .workspace:not(.room-workspace) > .sidebar {
     display: none;
   }
-  .workspace:not(.room-workspace) > .sidebar.drawer-open,
+  .workspace:not(.room-workspace) > .sidebar.drawer-open {
+    position: absolute;
+    z-index: 2;
+    inset: 0 auto 0 0;
+    width: min(85%, 320px);
+    display: block;
+    overflow-y: auto;
+    box-shadow: 0 0 1rem #18282533;
+  }
+  .drawer-backdrop {
+    display: block;
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+    background: #18282566;
+  }
+  .drawer-backdrop:hover:not(:disabled) {
+    background: #18282566;
+  }
+  .drawer-close,
   .mobile-drawer {
     display: block;
   }
@@ -480,6 +526,25 @@ textarea {
   .sidebar {
     border-right: 0;
     border-bottom: 1px solid var(--line);
+  }
+  .room-workspace {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .room-workspace > .sidebar {
+    max-height: 30vh;
+    overflow-y: auto;
+  }
+  .conversation {
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .timeline {
+    min-height: 0;
+    max-height: none;
+  }
+  .composer {
+    flex-shrink: 0;
+    padding-bottom: env(safe-area-inset-bottom);
   }
   .room-workspace .participants,
   .room-controls {

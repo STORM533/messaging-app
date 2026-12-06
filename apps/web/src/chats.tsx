@@ -49,7 +49,22 @@ export function Chats({ profile }: { profile: Profile }) {
   const [error, setError] = useState("");
   const [newChat, setNewChat] = useState(false);
   const [drawer, setDrawer] = useState(false);
+  const drawerButton = useRef<HTMLButtonElement>(null);
+  const drawerHeading = useRef<HTMLHeadingElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => {
+    if (drawer && window.matchMedia("(max-width: 760px)").matches) {
+      drawerHeading.current?.focus();
+    }
+  }, [drawer]);
+
+  function closeDrawer() {
+    setDrawer(false);
+    if (window.matchMedia("(max-width: 760px)").matches) {
+      drawerButton.current?.focus();
+    }
+  }
 
   function refresh() {
     clearTimeout(timer.current);
@@ -71,13 +86,38 @@ export function Chats({ profile }: { profile: Profile }) {
 
   const active = chats?.find((chat) => chat.id === selected);
   return (
-    <section className="workspace" aria-label="Chats">
+    <section
+      className="workspace"
+      aria-label="Chats"
+      onKeyDown={(event) => {
+        if (drawer && event.key === "Escape") closeDrawer();
+      }}
+    >
+      {drawer && (
+        <button
+          type="button"
+          className="drawer-backdrop"
+          aria-label="Close conversations"
+          onClick={closeDrawer}
+          tabIndex={-1}
+        />
+      )}
       <aside
         className={drawer ? "sidebar drawer-open" : "sidebar"}
         id="conversation-list"
       >
         <div className="sidebar-header">
-          <h2>Conversations</h2>
+          <h2 ref={drawerHeading} tabIndex={-1}>
+            Conversations
+          </h2>
+          <button
+            type="button"
+            className="quiet drawer-close"
+            onClick={closeDrawer}
+            aria-label="Close conversations"
+          >
+            Close
+          </button>
           <button
             type="button"
             className="quiet"
@@ -96,7 +136,7 @@ export function Chats({ profile }: { profile: Profile }) {
               ]);
               setSelected(chat.id);
               setNewChat(false);
-              setDrawer(false);
+              closeDrawer();
               refresh();
             }}
           />
@@ -126,7 +166,7 @@ export function Chats({ profile }: { profile: Profile }) {
                 aria-current={selected === chat.id ? "true" : undefined}
                 onClick={() => {
                   setSelected(chat.id);
-                  setDrawer(false);
+                  closeDrawer();
                 }}
               >
                 <span>{title(chat, profile)}</span>
@@ -146,10 +186,11 @@ export function Chats({ profile }: { profile: Profile }) {
       <div className="conversation">
         <button
           type="button"
+          ref={drawerButton}
           className="quiet mobile-drawer"
           aria-controls="conversation-list"
           aria-expanded={drawer}
-          onClick={() => setDrawer(!drawer)}
+          onClick={() => (drawer ? closeDrawer() : setDrawer(true))}
         >
           Conversations
         </button>
