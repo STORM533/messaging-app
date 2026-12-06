@@ -1,5 +1,4 @@
-import type { Server as HttpServer } from "node:http";
-import { Server } from "socket.io";
+import type { Namespace, Server } from "socket.io";
 import type { RedisClientType } from "redis";
 import { z } from "zod";
 import type { AppTokens } from "../auth/tokens.js";
@@ -87,27 +86,19 @@ function deliveryRoom(userId: string) {
 }
 
 export function attachChatSocket(
-  server: HttpServer,
+  io: Server,
   chats: ChatStore,
   tokens: AppTokens,
-  trustedOrigin: string,
   redis: Pick<RedisClientType, "eval">,
 ) {
   const presence = createPresence(redis);
-  const io = new Server<
+  // Each namespace defines its own event contract on the shared transport.
+  const namespace = io.of("/chat") as unknown as Namespace<
     ClientEvents,
     ServerEvents,
     Record<string, never>,
     SocketData
-  >(server, {
-    serveClient: false,
-    transports: ["websocket"],
-    maxHttpBufferSize: 16 * 1024,
-    allowRequest: (request, done) =>
-      done(null, request.headers.origin === trustedOrigin),
-  });
-
-  const namespace = io.of("/chat");
+  >;
   namespace.use(async (socket, next) => {
     try {
       const input = handshake.safeParse(socket.handshake.auth);

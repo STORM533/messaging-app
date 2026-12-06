@@ -12,6 +12,7 @@ describe("loadEnv", () => {
       ...local,
       NODE_ENV: "development",
       PORT: 3000,
+      ROOM_TTL_SECONDS: 1800,
     });
     expect(
       loadEnv({ ...local, NODE_ENV: "production", PORT: "8080" }).PORT,

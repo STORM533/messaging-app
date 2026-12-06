@@ -9,6 +9,7 @@ import { z } from "zod";
 import { createApp } from "../../src/app.js";
 import { createAppTokens } from "../../src/modules/auth/tokens.js";
 import { createChatStore } from "../../src/modules/conversations/chat-store.js";
+import { createRealtimeServer } from "../../src/infrastructure/websocket/server.js";
 import { attachChatSocket } from "../../src/modules/conversations/socket.js";
 
 const mongoUrl = process.env.TEST_CHAT_MONGODB_URI;
@@ -46,7 +47,8 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
       writeRequestLog: () => {},
     });
     const server = createServer(app);
-    const gateway = attachChatSocket(server, chats, tokens, origin, redis);
+    const gateway = createRealtimeServer(server, origin);
+    attachChatSocket(gateway, chats, tokens, redis);
 
     try {
       const users = Array.from(

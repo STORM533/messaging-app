@@ -4,7 +4,7 @@ const maxMessageBytes = 2000;
 
 export const objectId = z.string().regex(/^[0-9a-f]{24}$/);
 
-const body = z
+export const messageBody = z
   .string()
   .min(1)
   .max(maxMessageBytes)
@@ -15,10 +15,12 @@ const body = z
     );
   });
 
+export const clientMessageId = z.string().regex(/^[\w-]{1,128}$/);
+
 export const sendMessageInput = z.strictObject({
   chatId: objectId,
-  clientMsgId: z.string().regex(/^[\w-]{1,128}$/),
-  body,
+  clientMsgId: clientMessageId,
+  body: messageBody,
 });
 
 export type SendMessageInput = z.infer<typeof sendMessageInput>;
