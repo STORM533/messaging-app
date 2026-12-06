@@ -51,12 +51,22 @@ export function Chats({ profile }: { profile: Profile }) {
   const [drawer, setDrawer] = useState(false);
   const drawerButton = useRef<HTMLButtonElement>(null);
   const drawerHeading = useRef<HTMLHeadingElement>(null);
+  const drawerSidebar = useRef<HTMLElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => {
-    if (drawer && window.matchMedia("(max-width: 760px)").matches) {
+    const mobile = window.matchMedia("(max-width: 760px)");
+    if (drawer && mobile.matches) {
       drawerHeading.current?.focus();
     }
+    function handleViewportChange(event: MediaQueryListEvent) {
+      if (drawer && !event.matches) {
+        setDrawer(false);
+        drawerHeading.current?.focus();
+      }
+    }
+    mobile.addEventListener("change", handleViewportChange);
+    return () => mobile.removeEventListener("change", handleViewportChange);
   }, [drawer]);
 
   function closeDrawer() {
@@ -90,19 +100,45 @@ export function Chats({ profile }: { profile: Profile }) {
       className="workspace"
       aria-label="Chats"
       onKeyDown={(event) => {
-        if (drawer && event.key === "Escape") closeDrawer();
+        if (!drawer) return;
+        if (event.key === "Escape") {
+          closeDrawer();
+        } else if (event.key === "Tab") {
+          const controls = Array.from(
+            drawerSidebar.current?.querySelectorAll<HTMLElement>(
+              'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])',
+            ) ?? [],
+          ).filter((element) => element.getClientRects().length > 0);
+          const first = controls[0];
+          const last = controls.at(-1);
+          if (!first || !last) {
+            event.preventDefault();
+            drawerHeading.current?.focus();
+          } else if (
+            event.shiftKey &&
+            (document.activeElement === first ||
+              document.activeElement === drawerHeading.current)
+          ) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+          }
+        }
       }}
     >
       {drawer && (
         <button
           type="button"
           className="drawer-backdrop"
-          aria-label="Close conversations"
+          aria-hidden="true"
           onClick={closeDrawer}
           tabIndex={-1}
         />
       )}
       <aside
+        ref={drawerSidebar}
         className={drawer ? "sidebar drawer-open" : "sidebar"}
         id="conversation-list"
       >
