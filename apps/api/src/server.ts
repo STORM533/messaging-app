@@ -5,6 +5,7 @@ import { loadAuthEnv } from "./config/auth-env.js";
 import { loadEnv } from "./config/env.js";
 import { startDatastores } from "./infrastructure/datastores.js";
 import { createDrain } from "./infrastructure/drain.js";
+import { createMetrics } from "./infrastructure/metrics.js";
 import { createRateLimits } from "./infrastructure/rate-limits.js";
 import { createRealtimeFanout } from "./infrastructure/websocket/fanout.js";
 import { createRealtimeServer } from "./infrastructure/websocket/server.js";
@@ -12,7 +13,10 @@ import { googleConfiguration } from "./modules/auth/oidc.js";
 import { createAppTokens } from "./modules/auth/tokens.js";
 import { createChatStore } from "./modules/conversations/chat-store.js";
 import { attachChatSocket } from "./modules/conversations/socket.js";
-import { createRoomStore } from "./modules/rooms/store.js";
+import {
+  createActiveRoomCount,
+  createRoomStore,
+} from "./modules/rooms/store.js";
 import { attachRoomSocket } from "./modules/rooms/socket.js";
 
 const env = loadEnv(process.env);
@@ -20,12 +24,19 @@ const { PORT: port, MONGODB_URI, REDIS_URL, ROOM_TTL_SECONDS } = env;
 const auth = loadAuthEnv(process.env);
 const {
   isReady,
+  checkMongo,
+  checkRedis,
   mongo,
   redis,
   close: closeDatastores,
 } = startDatastores(MONGODB_URI, REDIS_URL);
 const drain = createDrain();
-const limits = createRateLimits(redis, env);
+const metrics = createMetrics({
+  checkMongo,
+  checkRedis,
+  activeRooms: createActiveRoomCount(redis),
+});
+const limits = createRateLimits(redis, env, metrics.rateLimited);
 const tokens = auth ? createAppTokens(auth.origin, auth.signingKey) : undefined;
 const chats = auth?.google ? createChatStore(mongo) : undefined;
 const rooms = tokens
@@ -37,6 +48,7 @@ const app = createApp({
   isReady: async () => (!fanout || fanout.isReady()) && (await isReady()),
   isDraining: drain.isDraining,
   limits,
+  metrics,
   ...(auth?.google &&
     tokens &&
     chats && {
@@ -65,12 +77,13 @@ const io =
         server,
         auth.origin,
         () => !drain.isDraining() && fanout.isReady(),
+        metrics,
       )
     : undefined;
 if (io && tokens && rooms && fanout) {
-  if (chats) attachChatSocket(io, chats, tokens, redis, drain, limits);
-  attachRoomSocket(io, rooms, tokens, drain, limits);
-  fanout.attach(io);
+  if (chats) attachChatSocket(io, chats, tokens, redis, drain, limits, metrics);
+  attachRoomSocket(io, rooms, tokens, drain, limits, metrics);
+  fanout.attach(io, metrics.setConnections);
   server.on("upgrade", (_request, connection) => {
     upgrades.add(connection);
     connection.once("close", () => upgrades.delete(connection));

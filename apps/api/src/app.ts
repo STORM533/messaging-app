@@ -4,6 +4,7 @@ import express, {
   type ErrorRequestHandler,
   type RequestHandler,
 } from "express";
+import type { Metrics } from "./infrastructure/metrics.js";
 import { replyToLimit, type RateLimits } from "./infrastructure/rate-limits.js";
 import { registerChatRoutes } from "./modules/conversations/http.js";
 import type { ChatStore } from "./modules/conversations/chat-store.js";
@@ -27,6 +28,7 @@ interface AppOptions {
   rooms?: { store: RoomStore; tokens: AppTokens; origin: string };
   isDraining?: () => boolean;
   limits?: RateLimits;
+  metrics?: Metrics;
   isReady: () => Promise<boolean>;
   writeRequestLog: (record: RequestLog) => void;
 }
@@ -58,6 +60,7 @@ export function createApp({
   rooms,
   isDraining,
   limits,
+  metrics,
   isReady,
   writeRequestLog,
 }: AppOptions) {
@@ -69,14 +72,22 @@ export function createApp({
     const started = performance.now();
     response.setHeader("X-Request-Id", requestId);
     response.once("finish", () => {
-      const route: unknown = request.route?.path;
+      const path: unknown = request.route?.path;
+      const route = typeof path === "string" ? path : "unmatched";
+      const durationMs = performance.now() - started;
+      metrics?.observeHttp(
+        request.method,
+        route,
+        response.statusCode,
+        durationMs / 1000,
+      );
       writeRequestLog({
         event: "http_request",
         requestId,
         method: request.method,
-        route: typeof route === "string" ? route : "unmatched",
+        route,
         status: response.statusCode,
-        durationMs: Math.round(performance.now() - started),
+        durationMs: Math.round(durationMs),
       });
     });
     next();
@@ -87,6 +98,13 @@ export function createApp({
   };
   app.get("/health", live);
   app.get("/healthz", live);
+
+  if (metrics) {
+    app.get("/metrics", async (_request, response) => {
+      response.set("Cache-Control", "no-store");
+      response.type(metrics.contentType).send(await metrics.render());
+    });
+  }
 
   app.get("/readyz", async (_request, response) => {
     if (!isDraining?.() && (await isReady())) {

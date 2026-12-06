@@ -2,6 +2,7 @@ import type { Namespace, Server } from "socket.io";
 import type { RedisClientType } from "redis";
 import { z } from "zod";
 import type { Drain } from "../../infrastructure/drain.js";
+import type { Metrics } from "../../infrastructure/metrics.js";
 import {
   limitConnectError,
   type RateLimits,
@@ -98,6 +99,10 @@ export function attachChatSocket(
   redis: Pick<RedisClientType, "eval">,
   drain?: Drain,
   limits?: RateLimits,
+  metrics?: Pick<
+    Metrics,
+    "messageStored" | "startDelivery" | "socketAuthFailure"
+  >,
 ) {
   const presence = createPresence(redis);
   // Each namespace defines its own event contract on the shared transport.
@@ -127,6 +132,7 @@ export function attachChatSocket(
         ? await tokens.readAccess(input.data.token)
         : undefined;
       if (!user) {
+        metrics?.socketAuthFailure("socket_credential");
         next(new Error("unauthorized"));
         return;
       }
@@ -180,6 +186,7 @@ export function attachChatSocket(
     });
     socket.use((_event, next) => {
       if (Date.now() >= expiresAt) {
+        metrics?.socketAuthFailure("socket_expired");
         next(new Error("unauthorized"));
         socket.disconnect();
         return;
@@ -227,6 +234,8 @@ export function attachChatSocket(
             return;
           }
           if (!socket.connected || Date.now() >= expiresAt) {
+            if (Date.now() >= expiresAt)
+              metrics?.socketAuthFailure("socket_expired");
             report(reply, { ok: false, code: "unauthorized" });
             return;
           }
@@ -302,6 +311,7 @@ export function attachChatSocket(
           return;
         }
 
+        const finishDelivery = metrics?.startDelivery("chat");
         let result: Awaited<ReturnType<ChatStore["send"]>>;
         try {
           result = await chats.send(userId, input.data);
@@ -311,6 +321,7 @@ export function attachChatSocket(
         }
 
         const { message, inserted } = result;
+        if (inserted) metrics?.messageStored("chat");
         const ack = {
           clientMsgId: message.clientMsgId,
           serverId: message.id,
@@ -326,6 +337,7 @@ export function attachChatSocket(
             namespace
               .to(memberIds.map(deliveryRoom))
               .emit("message:new", message);
+            finishDelivery?.();
           }
         } catch {
           socket.emit("error", { ok: false, code: "delivery_unavailable" });

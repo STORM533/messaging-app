@@ -9,6 +9,7 @@ import {
 import { roomScript } from "./room-script.js";
 
 export const roomCode = z.string().regex(/^[A-Z2-7]{8}$/);
+const roomKeyPrefix = "room:";
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const roomMessage = z.object({
   id: z.uuidv4(),
@@ -96,7 +97,7 @@ export function createRoomStore(
     device = "",
     data = "",
   ) {
-    const key = `room:${code}`;
+    const key = roomKeyPrefix + code;
     const raw: unknown = await redis.eval(roomScript, {
       keys: [key, key + ":members", key + ":msgs"],
       arguments: [action, guestId, device, data, String(leaseMs)],
@@ -251,3 +252,32 @@ export function createRoomStore(
 }
 
 export type RoomStore = ReturnType<typeof createRoomStore>;
+
+export function createActiveRoomCount(redis: RedisClientType) {
+  let pending: Promise<number> | undefined;
+
+  async function count() {
+    if (!redis.isReady) return NaN;
+    // SCAN can repeat keys during resize. Bound the work and expose an unknown
+    // value if a full pass cannot finish within the scrape budget.
+    const keys = new Set<string>();
+    const scan = redis.withAbortSignal(AbortSignal.timeout(750)).scanIterator({
+      MATCH: roomKeyPrefix + "[A-Z2-7]".repeat(8),
+      TYPE: "hash",
+      COUNT: 250,
+    });
+    let pages = 0;
+    for await (const page of scan) {
+      for (const key of page) keys.add(key);
+      if (++pages > 64 || keys.size > 10_000) return NaN;
+    }
+    return keys.size;
+  }
+
+  return () =>
+    (pending ??= count()
+      .catch(() => NaN)
+      .finally(() => {
+        pending = undefined;
+      }));
+}

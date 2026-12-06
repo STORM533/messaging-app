@@ -94,10 +94,14 @@ export function createRealtimeFanout(redis: RedisClientType) {
 
   return {
     isReady,
-    attach(io: Server) {
+    attach(io: Server, recordConnections?: (count: number) => void) {
       io.engine.on("connection", (connection: Socket["conn"]) => {
         connections.add(connection);
-        connection.once("close", () => connections.delete(connection));
+        recordConnections?.(connections.size);
+        connection.once("close", () => {
+          connections.delete(connection);
+          recordConnections?.(connections.size);
+        });
       });
       subscriptions.push(() =>
         subscriber.subscribe(recoveryChannel, reconnectClients),

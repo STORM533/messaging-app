@@ -2,6 +2,7 @@ import { decodeJwt } from "jose";
 import type { Namespace, Server } from "socket.io";
 import { z } from "zod";
 import type { Drain } from "../../infrastructure/drain.js";
+import type { Metrics } from "../../infrastructure/metrics.js";
 import {
   limitConnectError,
   type RateLimits,
@@ -76,6 +77,10 @@ export function attachRoomSocket(
   tokens: AppTokens,
   drain?: Drain,
   limits?: RateLimits,
+  metrics?: Pick<
+    Metrics,
+    "messageStored" | "startDelivery" | "socketAuthFailure"
+  >,
 ) {
   // The room and persistent chat namespaces share one Engine.IO transport.
   const namespace = io.of("/room") as unknown as Namespace<
@@ -140,6 +145,7 @@ export function attachRoomSocket(
       const expires =
         guest && input.success ? decodeJwt(input.data.token).exp : undefined;
       if (!guest || typeof expires !== "number") {
+        metrics?.socketAuthFailure("socket_credential");
         next(new Error("unauthorized"));
         return;
       }
@@ -152,6 +158,9 @@ export function attachRoomSocket(
       socket.data = { guest, expiresAt: expires * 1000 };
       next();
     } catch (error) {
+      if (error instanceof RoomError && error.code === "unauthorized") {
+        metrics?.socketAuthFailure("room_access");
+      }
       next(new Error(error instanceof RoomError ? error.code : "unavailable"));
     } finally {
       finish?.();
@@ -249,6 +258,14 @@ export function attachRoomSocket(
             afterAck?.();
           });
         } catch (error) {
+          if (
+            error instanceof RoomError &&
+            (error.code === "unauthorized" || error.code === "forbidden")
+          ) {
+            metrics?.socketAuthFailure(
+              Date.now() >= expiresAt ? "socket_expired" : "room_access",
+            );
+          }
           const failure: Failure = {
             ok: false,
             code: error instanceof RoomError ? error.code : "unavailable",
@@ -340,10 +357,12 @@ export function attachRoomSocket(
     socket.on(
       "message:send",
       handle(sendInput, async ({ clientMsgId, body }) => {
+        const finishDelivery = metrics?.startDelivery("room");
         const { message, inserted, devices } = await rooms.send(guest, device, {
           clientMsgId,
           body,
         });
+        if (inserted) metrics?.messageStored("room");
         const ack = {
           clientMsgId,
           serverId: message.id,
@@ -353,8 +372,10 @@ export function attachRoomSocket(
           data: ack,
           afterAck: () => {
             socket.emit("message:ack", ack);
-            if (inserted && devices.length)
+            if (inserted && devices.length) {
               namespace.to(devices).emit("message:new", message);
+              finishDelivery?.();
+            }
           },
         };
       }),
