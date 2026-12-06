@@ -87,9 +87,11 @@ jobs:
         env:
           SYFT_CHECK_FOR_APP_UPDATE: "false"
         run: |
+          version="sha-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           for target in api nginx; do
             image="messaging-release-$target:$GITHUB_SHA"
-            docker buildx build --platform linux/amd64 --provenance=false --load --target "$target" --tag "$image" .
+            docker buildx build --platform linux/amd64 --provenance=false --load --target "$target" --tag "$image" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.version=$version" .
             "$RUNNER_TEMP/trivy" image --image-src docker --no-progress --scanners vuln --severity HIGH,CRITICAL --exit-code 1 "$image"
             "$RUNNER_TEMP/syft" scan "docker:$image" -o "spdx-json=$RUNNER_TEMP/$target.spdx.json"
             jq -e '.spdxVersion == "SPDX-2.3" and (.packages | type == "array" and length > 0)' "$RUNNER_TEMP/$target.spdx.json"
