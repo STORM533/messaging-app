@@ -174,6 +174,16 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
 
       const hostSocket = await f.connect(host.guestToken);
       const guestSocket = await f.connect(participant.guestToken);
+      const typing = event(guestSocket, "typing:update");
+      await expect(
+        hostSocket.timeout(1500).emitWithAck("typing:start", { roomCode }),
+      ).resolves.toEqual({ ok: true });
+      await expect(typing).resolves.toEqual({
+        roomCode,
+        guestId: host.guestId,
+        state: "start",
+      });
+
       await expect(
         guestSocket
           .timeout(1500)

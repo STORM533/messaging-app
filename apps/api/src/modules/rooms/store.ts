@@ -62,6 +62,7 @@ type Action =
   | "admit"
   | "rejoin"
   | "inspect"
+  | "view"
   | "attach"
   | "touch"
   | "detach"
@@ -178,6 +179,8 @@ export function createRoomStore(
     inspect: (code: string) => stateFor(code, "inspect"),
     verify: (guest: GuestIdentity) =>
       stateFor(guest.roomCode, "rejoin", guest.guestId),
+    view: (guest: GuestIdentity, device: string) =>
+      stateFor(guest.roomCode, "view", guest.guestId, device),
     attach: (guest: GuestIdentity, device: string) =>
       stateFor(guest.roomCode, "attach", guest.guestId, device),
     touch: (guest: GuestIdentity, device: string) =>

@@ -76,7 +76,8 @@ Send `message:send` with `roomCode`, `clientMsgId`, and `body`.
 Messages are limited to 2,000 UTF-8 bytes. The Redis history retains the
 most recent 200 messages, then deletes the room and its guest identities
 on closure or expiry. Guests need no account. The app reports closure
-through `room:closed`.
+through `room:closed`. The `typing:start` and `typing:stop` events
+notify the other room participants.
 
 ## Develop and verify
 

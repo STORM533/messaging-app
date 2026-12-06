@@ -32,6 +32,8 @@ interface RoomClientEvents {
   "room:extend": Listener;
   "room:end": Listener;
   "message:send": Listener;
+  "typing:start": Listener;
+  "typing:stop": Listener;
 }
 interface RoomServerEvents {
   "room:state": (state: RoomState) => void;
@@ -42,6 +44,11 @@ interface RoomServerEvents {
     createdAt: string;
   }) => void;
   "message:new": (message: RoomMessage) => void;
+  "typing:update": (event: {
+    roomCode: string;
+    guestId: string;
+    state: "start" | "stop";
+  }) => void;
   error: (error: Failure) => void;
 }
 interface RoomData {
@@ -205,6 +212,22 @@ export function attachRoomSocket(
       return result.state ? { state: result.state } : { reason: result.reason };
     }
 
+    function typing(state: "start" | "stop") {
+      return handle(roomInput, async () => {
+        const current = await rooms.view(guest, device);
+        socket
+          .to(current.members.map((id) => memberScope(code, id)))
+          .emit("typing:update", {
+            roomCode: code,
+            guestId: guest.guestId,
+            state,
+          });
+        return {};
+      });
+    }
+
+    socket.on("typing:start", typing("start"));
+    socket.on("typing:stop", typing("stop"));
     socket.on(
       "room:join",
       handle(roomInput, () => rooms.history(guest, device)),

@@ -148,7 +148,7 @@ elseif action ~= "create" and action ~= "inspect" then
   end
 end
 
-if pruned or (action ~= "inspect" and action ~= "history" and action ~= "rejoin") then align() end
+if pruned or (action ~= "inspect" and action ~= "history" and action ~= "view" and action ~= "rejoin") then align() end
 if code ~= "ok" then return {code} end
 return {"ok", redis.call("HGET", room, "hostGuestId"), tostring(expires),
   redis.call("HGET", room, "locked"), ids, history, message, inserted}
