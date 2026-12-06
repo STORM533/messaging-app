@@ -1,0 +1,250 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Single-host, time-limited messaging demo in an existing public subnet.
+Parameters:
+  BudgetConfirmation:
+    Type: String
+    AllowedValues: [owner-verified-24h-budget-and-cleanup]
+    Description: Supply only after completing the budget and teardown prerequisites.
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  PublicSubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: IPv4 subnet with an Internet Gateway route and working VPC DNS.
+  AmiId:
+    Type: AWS::EC2::Image::Id
+    Description: Independently verified standard Amazon Linux 2023 x86_64 EBS AMI in us-east-1.
+  ReviewedMainSha:
+    Type: String
+    AllowedPattern: '^[0-9a-f]{40}$'
+  ComposeVersion:
+    Type: String
+    Default: '5.8.1'
+    AllowedPattern: '^[1-9][0-9]?\.[0-9]{1,2}\.[0-9]{1,2}$'
+    Description: Reviewed Compose release with !reset and extends support.
+  ComposeBinarySha256:
+    Type: String
+    AllowedPattern: '^[0-9a-f]{64}$'
+    Description: Reviewed upstream docker-compose-linux-x86_64 checksum for the selected Compose version.
+  ExpiresAtUtc:
+    Type: String
+    AllowedPattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+    Description: Absolute UTC deadline within the authorized 24-hour window.
+  RuntimeSecretArn:
+    Type: String
+    AllowedPattern: '^arn:aws:secretsmanager:us-east-1:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+$'
+    Description: Existing same-account JSON secret encrypted with aws/secretsmanager.
+  PublicHostname:
+    Type: String
+    Default: ''
+    Description: Approved DNS hostname or blank for a guest-only public IPv4 rehearsal.
+    MaxLength: 253
+    AllowedPattern: '^(?:(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})?$'
+  AllowHttpChallenge:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['false', 'true']
+  ApiRepositoryName:
+    Type: String
+    Default: messaging-demo/api
+    AllowedPattern: '^[a-z0-9]+(?:[._/-][a-z0-9]+)*$'
+  NginxRepositoryName:
+    Type: String
+    Default: messaging-demo/nginx
+    AllowedPattern: '^[a-z0-9]+(?:[._/-][a-z0-9]+)*$'
+
+Rules:
+  DemoBoundary:
+    Assertions:
+      - Assert: !Equals [!Ref 'AWS::Region', us-east-1]
+        AssertDescription: The authorized demo region is us-east-1.
+      - Assert: !Equals [!Ref BudgetConfirmation, owner-verified-24h-budget-and-cleanup]
+        AssertDescription: The operator must verify the approved budget, deadline and teardown.
+      - Assert: !Not [!Equals [!Ref ApiRepositoryName, !Ref NginxRepositoryName]]
+        AssertDescription: Supply two different dedicated image repository names.
+Conditions:
+  OpenChallengePort: !Equals [!Ref AllowHttpChallenge, 'true']
+
+Resources:
+  ApiRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Ref ApiRepositoryName
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: {ScanOnPush: true}
+      EncryptionConfiguration: {EncryptionType: AES256}
+      EmptyOnDelete: true
+      Tags:
+        - {Key: project, Value: messaging-app}
+        - {Key: environment, Value: demo}
+        - {Key: expires-at, Value: !Ref ExpiresAtUtc}
+  NginxRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Ref NginxRepositoryName
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: {ScanOnPush: true}
+      EncryptionConfiguration: {EncryptionType: AES256}
+      EmptyOnDelete: true
+      Tags:
+        - {Key: project, Value: messaging-app}
+        - {Key: environment, Value: demo}
+        - {Key: expires-at, Value: !Ref ExpiresAtUtc}
+
+  HostSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Messaging demo HTTPS ingress
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+      SecurityGroupEgress:
+        # Demo-only outbound TCP 443 to AWS APIs, public release registries and ACME.
+        #trivy:ignore:AVD-AWS-0104:exp:2026-12-13
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+      Tags:
+        - {Key: project, Value: messaging-app}
+        - {Key: environment, Value: demo}
+        - {Key: expires-at, Value: !Ref ExpiresAtUtc}
+  ChallengeIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: OpenChallengePort
+    Properties:
+      GroupId: !GetAtt HostSecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 80
+      ToPort: 80
+      CidrIp: 0.0.0.0/0
+
+  HostRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore'
+      Policies:
+        - PolicyName: demo-images-and-runtime
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action: [ecr:BatchCheckLayerAvailability, ecr:GetDownloadUrlForLayer, ecr:BatchGetImage]
+                Resource: [!GetAtt ApiRepository.Arn, !GetAtt NginxRepository.Arn]
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref RuntimeSecretArn
+                Condition:
+                  StringEquals: {'aws:ResourceAccount': !Ref 'AWS::AccountId'}
+              - Effect: Allow
+                Action: cloudformation:SignalResource
+                Resource: !Ref 'AWS::StackId'
+      Tags:
+        - {Key: project, Value: messaging-app}
+        - {Key: environment, Value: demo}
+        - {Key: expires-at, Value: !Ref ExpiresAtUtc}
+  HostProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref HostRole]
+
+  HostSettings:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref AmiId
+        InstanceType: t3.medium
+        CreditSpecification: {CpuCredits: standard}
+        MetadataOptions: {HttpEndpoint: enabled, HttpTokens: required, HttpPutResponseHopLimit: 1}
+        InstanceInitiatedShutdownBehavior: terminate
+        IamInstanceProfile: {Arn: !GetAtt HostProfile.Arn}
+        NetworkInterfaces:
+          - DeviceIndex: 0
+            AssociatePublicIpAddress: true
+            DeleteOnTermination: true
+            SubnetId: !Ref PublicSubnetId
+            Groups: [!GetAtt HostSecurityGroup.GroupId]
+        TagSpecifications:
+          - ResourceType: instance
+            Tags:
+              - {Key: Name, Value: !Sub '${AWS::StackName}-host'}
+              - {Key: project, Value: messaging-app}
+              - {Key: environment, Value: demo}
+              - {Key: expires-at, Value: !Ref ExpiresAtUtc}
+          - ResourceType: volume
+            Tags:
+              - {Key: project, Value: messaging-app}
+              - {Key: environment, Value: demo}
+              - {Key: expires-at, Value: !Ref ExpiresAtUtc}
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            set -euo pipefail
+            umask 077
+            export AWS_REGION=us-east-1 AWS_DEFAULT_REGION=us-east-1 AWS_PAGER=''
+            signal_host() {
+              local status=FAILURE
+              if [[ $1 == 0 ]]; then status=SUCCESS; fi
+              aws cloudformation signal-resource --stack-name '${AWS::StackId}' --logical-resource-id Host --unique-id bootstrap --status "$status"
+            }
+            trap 'signal_host $?' EXIT
+            deadline=$(date -u -d '${ExpiresAtUtc}' +%s)
+            now=$(date -u +%s)
+            if (( deadline <= now || deadline - now > 86400 )); then
+              systemctl poweroff
+              exit 1
+            fi
+            cat > /etc/systemd/system/messaging-expiry.service <<'UNIT'
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/bin/systemctl poweroff
+            UNIT
+            cat > /etc/systemd/system/messaging-expiry.timer <<UNIT
+            [Timer]
+            OnCalendar=$(date -u -d "@$deadline" '+%F %T UTC')
+            Persistent=true
+            AccuracySec=1s
+            [Install]
+            WantedBy=timers.target
+            UNIT
+            systemctl daemon-reload
+            systemctl enable --now messaging-expiry.timer
+            dnf install -y git
+            stage=$(mktemp -d /opt/.messaging-bootstrap.XXXXXXXX)
+            git -C "$stage" init -q
+            git -C "$stage" fetch --quiet --no-tags https://github.com/STORM533/messaging-app.git refs/heads/main:refs/remotes/origin/main
+            git -C "$stage" merge-base --is-ancestor '${ReviewedMainSha}' refs/remotes/origin/main
+            [[ $(git -C "$stage" rev-parse '${ReviewedMainSha}^{commit}') == '${ReviewedMainSha}' ]]
+            install -d -m 0755 "$stage/release"
+            (umask 022; git -C "$stage" archive '${ReviewedMainSha}' | tar --no-same-owner -x -C "$stage/release")
+            test ! -e /opt/messaging-app
+            mv -T "$stage/release" /opt/messaging-app
+            rm -rf -- "$stage"
+            /bin/bash /opt/messaging-app/infra/aws/bootstrap-host.sh '${ComposeVersion}' '${ComposeBinarySha256}' '${RuntimeSecretArn}' '${PublicHostname}' '${AWS::AccountId}.dkr.ecr.us-east-1.amazonaws.com'
+  Host:
+    Type: AWS::EC2::Instance
+    CreationPolicy:
+      ResourceSignal: {Count: 1, Timeout: PT35M}
+    Properties:
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: {VolumeSize: 16, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true}
+        - DeviceName: /dev/sdf
+          Ebs: {VolumeSize: 16, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true}
+      LaunchTemplate:
+        LaunchTemplateId: !Ref HostSettings
+        Version: !GetAtt HostSettings.LatestVersionNumber
+
+Outputs:
+  HostInstanceId: {Value: !Ref Host}
+  PublicIPv4: {Value: !GetAtt Host.PublicIp}
+  ApiRepositoryArn: {Value: !GetAtt ApiRepository.Arn}
+  ApiRepositoryUri: {Value: !GetAtt ApiRepository.RepositoryUri}
+  NginxRepositoryArn: {Value: !GetAtt NginxRepository.Arn}
+  NginxRepositoryUri: {Value: !GetAtt NginxRepository.RepositoryUri}

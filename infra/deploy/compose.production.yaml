@@ -1,0 +1,47 @@
+# Use with the repository-root compose.yaml. Each service is one rollout slot.
+x-api-slot: &api-slot
+  image: ${API_IMAGE:?supply an immutable API image}
+  build: !reset null
+  environment:
+    MONGODB_URI: ${MONGODB_URI:-mongodb://mongo:27017/messaging_app?replicaSet=rs0}
+    REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+  deploy:
+    replicas: 1
+  restart: unless-stopped
+  networks:
+    edge:
+      aliases: [app]
+    data: {}
+    scrape:
+      aliases: [app]
+
+services:
+  app:
+    <<: *api-slot
+
+  app-2:
+    extends:
+      file: compose.yaml
+      service: app
+    <<: *api-slot
+
+  app-3:
+    extends:
+      file: compose.yaml
+      service: app
+    <<: *api-slot
+
+  nginx:
+    image: ${NGINX_IMAGE:?supply an immutable Nginx image}
+    build: !reset null
+    restart: unless-stopped
+
+  mongo:
+    restart: unless-stopped
+
+  redis:
+    restart: unless-stopped
+
+networks:
+  scrape:
+    internal: true

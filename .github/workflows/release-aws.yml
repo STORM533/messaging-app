@@ -1,0 +1,220 @@
+name: AWS release
+run-name: Production ${{ inputs.operation }} from ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Deploy this main revision or restore the previous verified release
+        required: true
+        type: choice
+        options: [deploy, rollback]
+
+permissions: {}
+concurrency:
+  group: messaging-app-production
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  admission:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - &check-main
+        name: Require the current protected main SHA and its successful Foundation push run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_REF_PROTECTED" == true ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          gh api "$repo/branches/main" | jq -e --arg sha "$GITHUB_SHA" '
+            .protected == true and .commit.sha == $sha and
+            any(.protection.required_status_checks.checks[]; .app_id == 15368 and .context == "Lint, types and unit tests")'
+          run=$(gh api "$repo/actions/workflows/foundation.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=1" |
+            jq -er --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+              .workflow_runs[0] | select(.path == ".github/workflows/foundation.yml" and .name == "Foundation CI" and
+              .event == "push" and .head_branch == "main" and .head_sha == $sha and .head_repository.full_name == $repo and
+              .status == "completed" and .conclusion == "success") | .id')
+          gh api "$repo/actions/runs/$run/jobs?filter=latest&per_page=100" | jq -e '
+            any(.jobs[]; .name == "Lint, types and unit tests" and .status == "completed" and .conclusion == "success")'
+          printf 'Protected main `%s` passed [Foundation CI](%s/%s/actions/runs/%s).\n' \
+            "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$run" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: admission
+    if: inputs.operation == 'deploy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment: production-publish
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    outputs:
+      api-digest: ${{ steps.images.outputs.api }}
+      nginx-digest: ${{ steps.images.outputs.nginx }}
+    env:
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      API_REPOSITORY: ${{ vars.ECR_API_REPOSITORY }}
+      NGINX_REPOSITORY: ${{ vars.ECR_NGINX_REPOSITORY }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install checked release tools
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o trivy.tgz https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
+          curl -fsSL --retry 3 -o syft.tgz https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz
+          curl -fsSL --retry 3 -o cosign https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64
+          sha256sum -c <<'SUMS'
+          c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  trivy.tgz
+          ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b  syft.tgz
+          318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6  cosign
+          SUMS
+          tar -xzf trivy.tgz trivy
+          tar -xzf syft.tgz syft
+          chmod +x cosign
+      - name: Build, scan and inventory both release images
+        env:
+          SYFT_CHECK_FOR_APP_UPDATE: "false"
+        run: |
+          version="sha-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          for target in api nginx; do
+            image="messaging-release-$target:$GITHUB_SHA"
+            docker buildx build --platform linux/amd64 --provenance=false --load --target "$target" --tag "$image" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.version=$version" .
+            "$RUNNER_TEMP/trivy" image --image-src docker --no-progress --scanners vuln --severity HIGH,CRITICAL --exit-code 1 "$image"
+            "$RUNNER_TEMP/syft" scan "docker:$image" -o "spdx-json=$RUNNER_TEMP/$target.spdx.json"
+            jq -e '.spdxVersion == "SPDX-2.3" and (.packages | type == "array" and length > 0)' "$RUNNER_TEMP/$target.spdx.json"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-sboms-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/*.spdx.json
+          if-no-files-found: error
+      - *check-main
+      - &check-aws
+        name: Validate AWS destination and role
+        env:
+          ROLE_ARN: ${{ vars.RELEASE_ROLE_ARN }}
+        run: |
+          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ && "$AWS_REGION" =~ ^[a-z]{2}-[a-z]+-[0-9]+$ ]]
+          [[ "$ROLE_ARN" == "arn:aws:iam::${AWS_ACCOUNT_ID}:role/"* ]]
+      - &assume-role
+        name: Assume the environment's scoped AWS role
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ vars.RELEASE_ROLE_ARN }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          mask-aws-account-id: true
+          role-session-name: release-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Push scanned images to immutable ECR repositories and verify keyless signatures
+        id: images
+        run: |
+          : "${API_REPOSITORY:?}" "${NGINX_REPOSITORY:?}"
+          [[ "$API_REPOSITORY" != "$NGINX_REPOSITORY" ]]
+          registry="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          tag="sha-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          for target in api nginx; do
+            repository=$API_REPOSITORY
+            if [[ "$target" == nginx ]]; then repository=$NGINX_REPOSITORY; fi
+            image="$registry/$repository"
+            aws ecr describe-repositories --repository-names "$repository" | jq -e --arg uri "$image" '
+              (.repositories | length) == 1 and .repositories[0].repositoryUri == $uri and .repositories[0].imageTagMutability == "IMMUTABLE"'
+            docker tag "messaging-release-$target:$GITHUB_SHA" "$image:$tag"
+            docker push "$image:$tag"
+            # Require the registry manifest to reference the exact config and layer diff IDs scanned locally.
+            manifest=$(aws ecr batch-get-image --repository-name "$repository" --image-ids "imageTag=$tag" | jq -ec '
+              select(.failures == [] and (.images | length) == 1) | .images[0]')
+            digest=$(jq -er '.imageId.imageDigest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$manifest")
+            config=$(jq -er '.imageManifest | fromjson | .config.digest' <<< "$manifest")
+            # The Docker and containerd image stores expose different values for inspect .Id.
+            local_config=$(docker image save "$image:$tag" | tar -xOf - manifest.json | jq -er '
+              select(length == 1) | .[0].Config | capture("(?<digest>[0-9a-f]{64})([.]json)?$").digest | "sha256:" + .')
+            [[ "$config" == "$local_config" ]]
+            ref="$image@$digest"
+            "$RUNNER_TEMP/cosign" sign --yes "$ref"
+            "$RUNNER_TEMP/cosign" verify --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/release-aws.yml@refs/heads/main" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-github-workflow-sha "$GITHUB_SHA" "$ref"
+            printf '%s=%s\n' "$target" "$digest" >> "$GITHUB_OUTPUT"
+            printf '\n- `%s:%s` → `%s` passed Trivy HIGH/CRITICAL and signature verification.\n' "$repository" "$tag" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+  operate:
+    needs: [admission, publish]
+    if: >-
+      !cancelled() && needs.admission.result == 'success' &&
+      ((inputs.operation == 'deploy' && needs.publish.result == 'success') ||
+       (inputs.operation == 'rollback' && needs.publish.result == 'skipped'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 27
+    environment: production-${{ inputs.operation }}
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    env:
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+    steps:
+      - *check-aws
+      - *assume-role
+      - *check-main
+      - name: Run the fixed host operation and require successful completion
+        env:
+          OPERATION: ${{ inputs.operation }}
+          INSTANCE_ID: ${{ vars.PRODUCTION_INSTANCE_ID }}
+          DOCUMENT: ${{ vars.SSM_DOCUMENT_NAME }}
+          VERSION: ${{ vars.SSM_DOCUMENT_VERSION }}
+          API_REPOSITORY: ${{ vars.ECR_API_REPOSITORY }}
+          NGINX_REPOSITORY: ${{ vars.ECR_NGINX_REPOSITORY }}
+          API_DIGEST: ${{ needs.publish.outputs.api-digest }}
+          NGINX_DIGEST: ${{ needs.publish.outputs.nginx-digest }}
+        run: |
+          [[ "$INSTANCE_ID" =~ ^i-[0-9a-f]{17}$ && "$DOCUMENT" =~ ^[a-zA-Z0-9_.-]{3,128}$ && "$VERSION" =~ ^[1-9][0-9]*$ ]]
+          params='{}'
+          if [[ "$OPERATION" == deploy ]]; then
+            : "${API_REPOSITORY:?}" "${NGINX_REPOSITORY:?}"
+            [[ "$API_DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$NGINX_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+            registry="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
+            params=$(jq -nc --arg api "$registry/$API_REPOSITORY@$API_DIGEST" --arg nginx "$registry/$NGINX_REPOSITORY@$NGINX_DIGEST" \
+              '{ApiImage: [$api], NginxImage: [$nginx]}')
+          else
+            [[ "$OPERATION" == rollback ]]
+          fi
+          command_id=$(aws ssm send-command --document-name "$DOCUMENT" --document-version "$VERSION" --instance-ids "$INSTANCE_ID" \
+            --timeout-seconds 120 --parameters "$params" --comment "$OPERATION $GITHUB_SHA run $GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" \
+            --query Command.CommandId --output text)
+          [[ "$command_id" =~ ^[a-f0-9-]{36}$ ]]
+          printf 'SSM %s v%s, command `%s`, operation `%s`.\n' "$DOCUMENT" "$VERSION" "$command_id" "$OPERATION" >> "$GITHUB_STEP_SUMMARY"
+          for ((attempt=0; attempt<138; attempt++)); do
+            if invocation=$(aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+              --query '{status:Status,code:ResponseCode,elapsed:ExecutionElapsedTime}' --output json 2>"$RUNNER_TEMP/ssm-error"); then
+              status=$(jq -er '.status' <<< "$invocation")
+              case "$status" in
+                Pending|InProgress|Delayed) ;;
+                *)
+                  printf 'Host result `%s`, elapsed `%s`.\n' "$status" "$(jq -r '.elapsed' <<< "$invocation")" >> "$GITHUB_STEP_SUMMARY"
+                  [[ "$status" == Success && "$(jq -r '.code' <<< "$invocation")" == 0 ]]
+                  exit 0
+                  ;;
+              esac
+            elif ! grep -q '(InvocationDoesNotExist)' "$RUNNER_TEMP/ssm-error"; then
+              cat "$RUNNER_TEMP/ssm-error" >&2
+              exit 1
+            fi
+            sleep 10
+          done
+          echo 'Timed out waiting for host verification. Inspect the recorded SSM command ID.' >&2
+          exit 1

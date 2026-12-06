@@ -1,0 +1,196 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: GitHub OIDC release roles and fixed host commands for the messaging app
+Parameters:
+  InstanceId:
+    Type: AWS::EC2::Instance::Id
+  ApiRepositoryName:
+    Type: String
+    AllowedPattern: '[a-z0-9]+([/_-][a-z0-9]+)*'
+  NginxRepositoryName:
+    Type: String
+    AllowedPattern: '[a-z0-9]+([/_-][a-z0-9]+)*'
+Rules:
+  SeparateRepositories:
+    Assertions:
+      - Assert: !Not [!Equals [!Ref ApiRepositoryName, !Ref NginxRepositoryName]]
+        AssertDescription: API and Nginx must have separate immutable repositories.
+
+Resources:
+  DeployDocument:
+    Type: AWS::SSM::Document
+    Properties:
+      DocumentType: Command
+      UpdateMethod: NewVersion
+      Tags:
+        - {Key: project, Value: messaging-app}
+      Content:
+        schemaVersion: '2.2'
+        description: Install signed API and Nginx digests and verify the application
+        parameters:
+          ApiImage:
+            type: String
+            interpolationType: ENV_VAR
+            allowedPattern: !Sub '^${AWS::AccountId}[.]dkr[.]ecr[.]${AWS::Region}[.]amazonaws[.]com/${ApiRepositoryName}@sha256:[0-9a-f]{64}$'
+          NginxImage:
+            type: String
+            interpolationType: ENV_VAR
+            allowedPattern: !Sub '^${AWS::AccountId}[.]dkr[.]ecr[.]${AWS::Region}[.]amazonaws[.]com/${NginxRepositoryName}@sha256:[0-9a-f]{64}$'
+        mainSteps:
+          - action: aws:runShellScript
+            name: deploy
+            inputs:
+              timeoutSeconds: '1200'
+              workingDirectory: /opt/messaging-app
+              runCommand:
+                - |
+                  set -eu
+                  export ROLLOUT_ENV_FILE=/etc/messaging-app/runtime.env
+                  export ROLLOUT_TLS_DIRECTORY=/etc/messaging-app/tls/live
+                  exec /usr/bin/python3 /opt/messaging-app/infra/deploy/rollout.py deploy "$SSM_ApiImage" "$SSM_NginxImage"
+
+  RollbackDocument:
+    Type: AWS::SSM::Document
+    Properties:
+      DocumentType: Command
+      UpdateMethod: NewVersion
+      Tags:
+        - {Key: project, Value: messaging-app}
+      Content:
+        schemaVersion: '2.2'
+        description: Restore the previous verified API and Nginx digests from the host journal
+        mainSteps:
+          - action: aws:runShellScript
+            name: rollback
+            inputs:
+              timeoutSeconds: '1200'
+              workingDirectory: /opt/messaging-app
+              runCommand:
+                - |
+                  set -eu
+                  export ROLLOUT_ENV_FILE=/etc/messaging-app/runtime.env
+                  export ROLLOUT_TLS_DIRECTORY=/etc/messaging-app/tls/live
+                  exec /usr/bin/python3 /opt/messaging-app/infra/deploy/rollout.py rollback
+
+  PublisherRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: repo:STORM533@146557098/messaging-app@1403144184:environment:production-publish
+                token.actions.githubusercontent.com:ref: refs/heads/main
+                token.actions.githubusercontent.com:workflow: AWS release
+      Tags:
+        - {Key: project, Value: messaging-app}
+      Policies:
+        - PolicyName: PublishAndSignReleaseImages
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:CompleteLayerUpload
+                  - ecr:DescribeRepositories
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:InitiateLayerUpload
+                  - ecr:PutImage
+                  - ecr:UploadLayerPart
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/${ApiRepositoryName}'
+                  - !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/${NginxRepositoryName}'
+
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: repo:STORM533@146557098/messaging-app@1403144184:environment:production-deploy
+                token.actions.githubusercontent.com:ref: refs/heads/main
+                token.actions.githubusercontent.com:workflow: AWS release
+      Tags:
+        - {Key: project, Value: messaging-app}
+      Policies:
+        - PolicyName: DeployOneHost
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:document/${DeployDocument}'
+                  - !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}'
+              # GetCommandInvocation has no resource-level IAM support.
+              - Effect: Allow
+                Action: ssm:GetCommandInvocation
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref AWS::Region
+
+  RollbackRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: repo:STORM533@146557098/messaging-app@1403144184:environment:production-rollback
+                token.actions.githubusercontent.com:ref: refs/heads/main
+                token.actions.githubusercontent.com:workflow: AWS release
+      Tags:
+        - {Key: project, Value: messaging-app}
+      Policies:
+        - PolicyName: RollbackOneHost
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:document/${RollbackDocument}'
+                  - !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}'
+              # GetCommandInvocation has no resource-level IAM support.
+              - Effect: Allow
+                Action: ssm:GetCommandInvocation
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref AWS::Region
+
+Outputs:
+  PublisherRoleArn:
+    Value: !GetAtt PublisherRole.Arn
+  DeployRoleArn:
+    Value: !GetAtt DeployRole.Arn
+  RollbackRoleArn:
+    Value: !GetAtt RollbackRole.Arn
+  DeployDocumentName:
+    Value: !Ref DeployDocument
+  RollbackDocumentName:
+    Value: !Ref RollbackDocument
