@@ -314,7 +314,7 @@ it.runIf(Boolean(redisUrl && mongoUrl))(
       })
       .asPromise();
     try {
-      const { client, login, authorize } = fixture(mongo);
+      const { client, login, authorize, logs } = fixture(mongo);
       async function signIn() {
         const { cookie, destination } = await login();
         const response = await client
@@ -340,10 +340,24 @@ it.runIf(Boolean(redisUrl && mongoUrl))(
       }
 
       const session = await signIn();
-      await client
+      const identity = await createAppTokens(origin, signingKey).readAccess(
+        session.authorization.slice("Bearer ".length),
+      );
+      if (!identity) throw new Error("Expected a verified account");
+      const profile = await client
         .get("/me")
         .set("Authorization", session.authorization)
         .expect(200);
+      expect(logs).toContainEqual(
+        expect.objectContaining({
+          event: "http_request",
+          requestId: profile.get("X-Request-Id"),
+          route: "/me",
+          userId: identity.userId,
+        }),
+      );
+      expect(JSON.stringify(logs)).not.toContain(session.authorization);
+      expect(JSON.stringify(logs)).not.toContain(session.refreshCookie);
       await client
         .post("/auth/refresh")
         .set("Origin", "http://untrusted.example.test")
@@ -393,6 +407,15 @@ it.runIf(Boolean(redisUrl && mongoUrl))(
         new Date(Date.now() + 60000),
       );
       try {
+        await expect(guests.read(guest.token, guest.roomCode)).resolves.toEqual(
+          {
+            guestId: guest.guestId,
+            roomCode: guest.roomCode,
+          },
+        );
+        await expect(
+          guests.read(guest.token, "ABCDEFG3"),
+        ).resolves.toBeUndefined();
         await client
           .get("/me")
           .set("Authorization", "Bearer " + guest.token)
@@ -401,6 +424,9 @@ it.runIf(Boolean(redisUrl && mongoUrl))(
       } finally {
         await guests.revoke(guest);
       }
+      await expect(
+        guests.read(guest.token, guest.roomCode),
+      ).resolves.toBeUndefined();
     } finally {
       await mongo.dropDatabase();
       await mongo.destroy();

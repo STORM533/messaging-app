@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import mongoose from "mongoose";
 import { createClient } from "redis";
-import { createReadiness } from "./readiness.js";
+import { createDatastoreProbes } from "./readiness.js";
 
 export function startDatastores(mongoUri: string, redisUrl: string) {
   const mongo = mongoose.createConnection();
@@ -41,7 +41,7 @@ export function startDatastores(mongoUri: string, redisUrl: string) {
   void connectMongo();
   void redis.connect().catch(() => {});
 
-  const isReady = createReadiness(
+  const probes = createDatastoreProbes(
     async () => {
       if (mongo.readyState !== 1 || !mongo.db) return false;
       const result = await mongo.db.admin().ping({ timeoutMS: 750 });
@@ -50,7 +50,7 @@ export function startDatastores(mongoUri: string, redisUrl: string) {
     async () => redis.isReady && (await redis.ping()) === "PONG",
   );
   return {
-    isReady,
+    ...probes,
     mongo,
     redis,
     async close() {

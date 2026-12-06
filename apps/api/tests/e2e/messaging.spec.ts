@@ -1,0 +1,147 @@
+import { expect, test, type Page } from "@playwright/test";
+
+async function signIn(page: Page, account: "alice" | "bob", origin: string) {
+  await page.route(origin + "/auth/login", async (route) => {
+    const login = await route.fetch({ maxRedirects: 0 });
+    expect(login.status()).toBe(302);
+    const headers = login.headers();
+    const authorization = new URL(headers.location ?? "");
+    expect(authorization.origin + authorization.pathname).toBe(
+      "https://accounts.google.com/authorize",
+    );
+    const fixture = new URL(`/__e2e/authorize/${account}`, origin);
+    fixture.search = authorization.search;
+    await route.fulfill({
+      response: login,
+      headers: { ...headers, location: fixture.href },
+    });
+  });
+  await page.goto("/");
+  const [callback] = await Promise.all([
+    page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/auth/callback",
+      { timeout: 10_000 },
+    ),
+    page.getByRole("link", { name: "Continue with Google" }).click(),
+  ]);
+  expect(callback.status()).toBe(303);
+  await expect(
+    page.getByText(account === "alice" ? "Alice Fixture" : "Bob Fixture", {
+      exact: true,
+    }),
+  ).toBeVisible();
+}
+
+async function send(page: Page, body: string) {
+  await page.getByRole("textbox", { name: "Message" }).fill(body);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+}
+
+test("signs in through the OIDC callback and delivers a persistent chat message", async ({
+  browser,
+  page,
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error("Playwright baseURL is required");
+  const peer = await browser.newContext({
+    baseURL,
+    permissions: ["clipboard-read", "clipboard-write"],
+  });
+  try {
+    const bob = await peer.newPage();
+    await signIn(bob, "bob", baseURL);
+    await bob.getByRole("button", { name: "Copy user ID" }).click();
+    await expect(bob.getByText("Your user ID was copied.")).toBeVisible();
+    const recipient = await bob.evaluate(() => navigator.clipboard.readText());
+    expect(recipient).toMatch(/^[a-f0-9]{24}$/);
+
+    await signIn(page, "alice", baseURL);
+    await page.getByRole("button", { name: "New chat" }).click();
+    await page
+      .getByRole("textbox", { name: "Recipient user ID" })
+      .fill(recipient);
+    await page.getByRole("button", { name: "Create chat" }).click();
+    await expect(
+      page.getByRole("heading", { name: `Chat with ${recipient.slice(-6)}` }),
+    ).toBeVisible();
+
+    await bob.reload();
+    await bob.getByRole("button", { name: /^Chat with [a-f0-9]{6}/ }).click();
+    const message = "A persistent browser message";
+    await send(page, message);
+    await expect(
+      bob.getByRole("log", { name: "Messages" }).getByText(message),
+    ).toBeVisible();
+
+    await bob.setViewportSize({ width: 390, height: 844 });
+    await bob.reload();
+    const drawer = bob.getByRole("button", {
+      name: "Conversations",
+      exact: true,
+    });
+    await drawer.focus();
+    await drawer.press("Enter");
+    const drawerHeading = bob.getByRole("heading", { name: "Conversations" });
+    await expect(drawerHeading).toBeFocused();
+    await bob.keyboard.press("Escape");
+    await expect(drawer).toBeFocused();
+    await expect(drawer).toHaveAttribute("aria-expanded", "false");
+    await drawer.press("Enter");
+    await bob.getByRole("button", { name: /^Chat with [a-f0-9]{6}/ }).click();
+    await expect(
+      bob.getByRole("log", { name: "Messages" }).getByText(message),
+    ).toHaveCount(1);
+    await expect(
+      bob.getByRole("textbox", { name: "Message" }),
+    ).toBeInViewport();
+  } finally {
+    await peer.close();
+  }
+});
+
+test("creates, joins, messages and expires a temporary guest room", async ({
+  browser,
+  page,
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error("Playwright baseURL is required");
+  const peer = await browser.newContext({
+    baseURL,
+    viewport: { width: 390, height: 844 },
+  });
+  try {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Guest rooms" }).click();
+    await page.getByRole("button", { name: "Create room" }).click();
+    const heading = page.getByRole("heading", { name: /^Room [A-Z2-7]{8}$/ });
+    await expect(heading).toBeVisible();
+    const code = (await heading.innerText()).slice(5);
+
+    const guest = await peer.newPage();
+    await guest.goto("/?room=" + code);
+    await expect(guest.getByRole("textbox", { name: "Room code" })).toHaveValue(
+      code,
+    );
+    await guest.getByRole("button", { name: "Join room" }).click();
+    await expect(
+      guest.getByRole("heading", { name: "Room " + code }),
+    ).toBeVisible();
+    await expect(
+      guest.getByRole("textbox", { name: "Message" }),
+    ).toBeInViewport();
+
+    const message = "A temporary browser message";
+    await send(page, message);
+    await expect(
+      guest.getByRole("log", { name: "Messages" }).getByText(message),
+    ).toBeVisible();
+    await expect(
+      guest.getByText("This room has expired or closed."),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page.getByText("This room has expired or closed."),
+    ).toBeVisible({ timeout: 15_000 });
+  } finally {
+    await peer.close();
+  }
+});

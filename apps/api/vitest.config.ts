@@ -10,6 +10,19 @@ export default defineConfig({
       reporter: ["text", "html"],
       include: ["src/**/*.ts"],
       exclude: ["src/server.ts"],
+      thresholds: {
+        "src/config/{auth-env,env}.ts": { lines: 80, perFile: true },
+        "src/modules/auth/{guests,oidc,sessions,tokens}.ts": {
+          lines: 80,
+          perFile: true,
+        },
+        "src/modules/messages/{message-input,receipts}.ts": {
+          lines: 80,
+          perFile: true,
+        },
+        "src/modules/rooms/**/*.ts": { lines: 80, perFile: true },
+        "src/infrastructure/rate-limits.ts": { lines: 80 },
+      },
     },
   },
 });

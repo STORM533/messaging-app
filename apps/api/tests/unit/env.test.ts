@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { loadAuthEnv } from "../../src/config/auth-env.js";
 import { loadEnv } from "../../src/config/env.js";
 
 const local = {
@@ -56,4 +57,29 @@ describe("loadEnv", () => {
       /^Invalid API environment: MONGODB_URI, REDIS_URL$/,
     );
   });
+});
+
+it("defaults to health-only and requires auth settings to agree", () => {
+  const key = Buffer.alloc(32).toString("base64url");
+  const origin = "http://localhost:8080";
+  const google = {
+    APP_JWT_KEY: key,
+    GOOGLE_CLIENT_ID: "fixture-client",
+    GOOGLE_CLIENT_SECRET: "fixture-secret",
+    GOOGLE_CALLBACK_URL: origin + "/auth/callback",
+  };
+  expect(loadAuthEnv({})).toBeUndefined();
+  expect(loadAuthEnv({ APP_ORIGIN: origin, APP_JWT_KEY: key })).toMatchObject({
+    origin,
+  });
+  expect(loadAuthEnv(google)).toMatchObject({ origin });
+  expect(() =>
+    loadAuthEnv({ ...google, APP_ORIGIN: "https://other.example.test" }),
+  ).toThrow("Invalid auth environment: APP_ORIGIN");
+  expect(() => loadAuthEnv({ ...google, GOOGLE_CLIENT_SECRET: "" })).toThrow(
+    "Invalid auth environment: GOOGLE_CLIENT_SECRET",
+  );
+  expect(() => loadAuthEnv({ ...google, APP_JWT_KEY: "invalid" })).toThrow(
+    "Invalid auth environment: APP_JWT_KEY",
+  );
 });

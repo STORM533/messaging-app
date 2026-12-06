@@ -4,6 +4,13 @@ The API validates its process environment before starting. Supply secrets throug
 the runtime environment. Local environment files are ignored by Git, and
 `.env.example` provides blank placeholders for connection strings.
 
+The local `.env` can be empty when you run Compose with its defaults.
+Compose supplies private datastore URLs, the app port, a 30-minute room
+lifetime, and shared rate-limit defaults. Values in `.env` can override
+the public port, room lifetime, and limits. To enable sign-in or guest
+rooms, supply the required authentication settings through `.env` or an
+explicit private environment file.
+
 | Variable | Behavior |
 | --- | --- |
 | `NODE_ENV` | `development`, `test` or `production`. Defaults to `development`. |
@@ -28,6 +35,12 @@ process environment takes precedence. Invalid settings are reported by field
 name. Google sign-in requires the three Google values and an app signing key.
 Rooms can run with only an app origin and signing key.
 
+The browser development server proxies account, chat, room, and Socket.IO
+traffic to `http://127.0.0.1:3000`. Set `MESSAGING_API_TARGET` on the Vite
+process if the API listens elsewhere. Set the API's `APP_ORIGIN` to the
+browser URL and use that origin for its registered Google callback. Compose
+serves the UI and API through the same Nginx origin.
+
 ## Google sign-in
 
 | Variable | Behavior |
@@ -51,6 +64,8 @@ cookie. A browser navigation returns to the web page. The API can then
 issue an in-memory access token through a same-origin `POST /auth/refresh`.
 Access tokens last 15 minutes. Refresh families expire 30 days after
 sign-in, and any replay of a rotated refresh token revokes its family.
+The browser uses Web Locks to serialize refresh requests across tabs.
+Use a browser with Web Locks support on localhost or HTTPS.
 
 ## Guest rooms
 

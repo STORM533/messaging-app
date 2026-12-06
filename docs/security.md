@@ -1,0 +1,42 @@
+# Security and trust boundaries
+
+Nginx serves the browser and is the only host entry point in the local
+Compose stack. The API replicas share one private MongoDB replica set and
+one private Redis instance. The monitoring overlay scrapes the replicas
+from inside Compose.
+
+```mermaid
+flowchart LR
+    browser["React browser"] <-->|OIDC authorization| google["Google"]
+    browser <-->|HTTP and WebSocket| nginx["Nginx"]
+    nginx <--> api["Three API replicas"]
+    api <-->|OIDC token verification| google
+    subgraph data["Private data network"]
+        mongo["MongoDB<br/>Users, sessions, chats and receipts"]
+        redis["Redis<br/>Guest rooms, presence, limits and fan-out"]
+    end
+    api <--> mongo
+    api <--> redis
+    prometheus["Internal Prometheus"] --> api
+    grafana["Loopback Grafana"] --> prometheus
+```
+
+## STRIDE threat model
+
+| Threat | Protected boundary | Implemented controls and residual risk |
+| --- | --- | --- |
+| Spoofing | External identity, app sessions, and socket handshakes | The Google authorization code flow uses PKCE, a state-bound transaction cookie, a nonce, and validated ID token claims. The app checks WebSocket Origin and verifies the token for the requested namespace. A stolen live bearer token can carry that session's permissions until expiry. |
+| Tampering | Messages, receipts, client input, and released artifacts | The API validates input and authorizes membership before writes. MongoDB commits persistent messages and sequence allocation together. Retries reuse the client message ID. CI audits dependencies, scans source and images, and records an SBOM. |
+| Repudiation | Operator investigation and persisted records | HTTP logs contain request IDs and route templates. Authenticated requests can include an internal account ID. Persistent messages have server IDs and sequence numbers. Temporary rooms and guest identities are removed on closure or expiry, which bounds incident reconstruction. |
+| Information disclosure | Chat history, tokens, guest data, and private endpoints | History requires membership. A guest credential is bound to one room. Secure cookies hold refresh credentials and browser access tokens stay in memory. Nginx blocks access to readiness and metrics. Operational logs are restricted to operators. Plaintext message data is readable by operators with datastore access. |
+| Denial of service | Login, chat, rooms, and shared dependencies | Redis coordinates request and event quotas across replicas. Message input, room capacity, and history are bounded. Readiness reflects datastore health, and the API can drain before a restart. MongoDB, Redis, and Nginx are each single points of failure in the single-host topology. |
+| Elevation of privilege | Account and guest namespaces, conversations, and room roles | Account and guest tokens carry different scopes. Socket authorization also checks conversation membership or the room lease for each operation. Only the appropriate owner can manage group membership or use host controls. |
+
+Deploy with HTTPS and inject the Google client secret and app signing key
+at runtime. Store backup data and operator credentials separately from
+the application image. The Compose quick start binds Nginx and Grafana to
+loopback for development.
+
+For local verification, use the [browser and integration checks](../README.md#develop-and-verify)
+and inspect the [readiness and alert signals](monitoring.md). The browser
+test issuer is simulated. The fixture tests use disposable data stores.

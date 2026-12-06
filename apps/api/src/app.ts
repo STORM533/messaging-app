@@ -4,7 +4,8 @@ import express, {
   type ErrorRequestHandler,
   type RequestHandler,
 } from "express";
-import { replyToLimit, type RateLimits } from "./infrastructure/rate-limits.js";
+import type { Metrics } from "./infrastructure/metrics.js";
+import type { RateLimits } from "./infrastructure/rate-limits.js";
 import { registerChatRoutes } from "./modules/conversations/http.js";
 import type { ChatStore } from "./modules/conversations/chat-store.js";
 import type { AppTokens } from "./modules/auth/tokens.js";
@@ -15,6 +16,7 @@ import { registerAuthRoutes, type AuthOptions } from "./modules/auth/http.js";
 interface RequestLog {
   event: "http_request";
   requestId: string;
+  userId?: string;
   method: string;
   route: string;
   status: number;
@@ -27,6 +29,7 @@ interface AppOptions {
   rooms?: { store: RoomStore; tokens: AppTokens; origin: string };
   isDraining?: () => boolean;
   limits?: RateLimits;
+  metrics?: Metrics;
   isReady: () => Promise<boolean>;
   writeRequestLog: (record: RequestLog) => void;
 }
@@ -58,6 +61,7 @@ export function createApp({
   rooms,
   isDraining,
   limits,
+  metrics,
   isReady,
   writeRequestLog,
 }: AppOptions) {
@@ -69,14 +73,24 @@ export function createApp({
     const started = performance.now();
     response.setHeader("X-Request-Id", requestId);
     response.once("finish", () => {
-      const route: unknown = request.route?.path;
+      const path: unknown = request.route?.path;
+      const userId: unknown = response.locals.userId;
+      const route = typeof path === "string" ? path : "unmatched";
+      const durationMs = performance.now() - started;
+      metrics?.observeHttp(
+        request.method,
+        route,
+        response.statusCode,
+        durationMs / 1000,
+      );
       writeRequestLog({
         event: "http_request",
         requestId,
+        ...(typeof userId === "string" && { userId }),
         method: request.method,
-        route: typeof route === "string" ? route : "unmatched",
+        route,
         status: response.statusCode,
-        durationMs: Math.round(performance.now() - started),
+        durationMs: Math.round(durationMs),
       });
     });
     next();
@@ -87,6 +101,13 @@ export function createApp({
   };
   app.get("/health", live);
   app.get("/healthz", live);
+
+  if (metrics) {
+    app.get("/metrics", async (_request, response) => {
+      response.set("Cache-Control", "no-store");
+      response.type(metrics.contentType).send(await metrics.render());
+    });
+  }
 
   app.get("/readyz", async (_request, response) => {
     if (!isDraining?.() && (await isReady())) {
@@ -104,18 +125,8 @@ export function createApp({
     }
     next();
   });
-  if (limits) {
-    app.use(
-      ["/auth", "/me", "/chats", "/rooms"],
-      async (request, response, next) => {
-        const rejection = await limits.check(
-          limits.ip(request.socket.remoteAddress, request.get("X-Real-IP")),
-        );
-        if (rejection) replyToLimit(response, rejection);
-        else next();
-      },
-    );
-  }
+  if (limits)
+    app.use(["/auth", "/me", "/chats", "/rooms"], limits.limitHttpByIp);
   app.use(express.json({ inflate: false }));
 
   if (auth) {

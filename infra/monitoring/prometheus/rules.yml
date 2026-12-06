@@ -1,0 +1,88 @@
+groups:
+  - name: messaging-app
+    rules:
+      - record: messaging:messages:rate5m
+        expr: sum by (mode) (rate(messages_total{job="messaging-api"}[5m]))
+
+      - record: messaging:delivery:p95_seconds
+        expr: histogram_quantile(0.95, sum by (le, mode) (rate(message_delivery_seconds_bucket{job="messaging-api"}[5m])))
+
+      - record: messaging:http_5xx:ratio5m
+        expr: |
+          sum(rate(http_responses_total{job="messaging-api",outcome="5xx"}[5m]))
+          / sum(rate(http_responses_total{job="messaging-api"}[5m]))
+
+      # Edit the UTC day and hour comparisons to set the local demo window.
+      - record: messaging:demo_window:active
+        expr: (day_of_week() >= bool 1) * (day_of_week() <= bool 5) * (hour() >= bool 9) * (hour() < bool 17)
+
+      - alert: MessagingSocketDrop
+        expr: |
+          (sum(ws_connections_active{job="messaging-api"}) or vector(0))
+          <= 0.7 * sum(ws_connections_active{job="messaging-api"} offset 1m)
+          and sum(ws_connections_active{job="messaging-api"} offset 1m) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: Active WebSocket connections dropped by at least 30% in one minute.
+
+      - alert: MessagingDemoQuiet
+        expr: sum(messaging:messages:rate5m) == 0 and on() messaging:demo_window:active == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: No new messages during the configured demo window.
+
+      - alert: MessagingDeliverySlow
+        expr: messaging:delivery:p95_seconds > 0.25
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.mode }} broadcast submission p95 exceeded 250 ms for five minutes.'
+
+      - alert: MessagingHttpErrorRate
+        expr: messaging:http_5xx:ratio5m > 0.02
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 2% of application HTTP responses were 5xx over five minutes.
+
+      - alert: MessagingRedisDown
+        expr: redis_up{job="messaging-api"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: An API replica could not reach Redis for 30 seconds.
+
+      - alert: MessagingMongoDown
+        expr: mongo_up{job="messaging-api"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: An API replica could not reach MongoDB for 30 seconds.
+
+      - alert: MessagingRateLimitBurst
+        expr: sum by (scope) (increase(rate_limited_total{job="messaging-api"}[5m])) >= 50
+        labels:
+          severity: warning
+        annotations:
+          summary: 'At least 50 {{ $labels.scope }} rate limit rejections over five minutes.'
+
+      - alert: MessagingAuthFailureBurst
+        expr: sum by (reason) (increase(auth_failures_total{job="messaging-api"}[5m])) >= 20
+        labels:
+          severity: warning
+        annotations:
+          summary: 'At least 20 {{ $labels.reason }} auth failures over five minutes.'
+
+      - alert: MessagingApiScrapeMissing
+        expr: (sum(up{job="messaging-api"}) or vector(0)) < 3
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: Prometheus could not scrape all three Compose API replicas for 30 seconds.

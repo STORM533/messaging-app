@@ -9,6 +9,7 @@ import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createApp } from "../../src/app.js";
 import { loadEnv } from "../../src/config/env.js";
+import { createMetrics } from "../../src/infrastructure/metrics.js";
 import { createRateLimits } from "../../src/infrastructure/rate-limits.js";
 import { createRealtimeFanout } from "../../src/infrastructure/websocket/fanout.js";
 import { createRealtimeServer } from "../../src/infrastructure/websocket/server.js";
@@ -16,7 +17,10 @@ import { createAppTokens } from "../../src/modules/auth/tokens.js";
 import { createChatStore } from "../../src/modules/conversations/chat-store.js";
 import { attachChatSocket } from "../../src/modules/conversations/socket.js";
 import { attachRoomSocket } from "../../src/modules/rooms/socket.js";
-import { createRoomStore } from "../../src/modules/rooms/store.js";
+import {
+  createActiveRoomCount,
+  createRoomStore,
+} from "../../src/modules/rooms/store.js";
 
 const mongoUrl = process.env.TEST_CHAT_MONGODB_URI;
 const redisUrl = process.env.TEST_OIDC_REDIS_URL;
@@ -53,18 +57,37 @@ async function fixture(lifetime: number, reservation = 30_000, replicas = 1) {
   const nodes = await Promise.all(
     Array.from({ length: replicas }, async () => {
       const fanout = replicas === 1 ? undefined : createRealtimeFanout(redis);
-      const limits = createRateLimits(redis, env);
+      const metrics = createMetrics({
+        checkMongo: async () => mongo.readyState === 1,
+        checkRedis: async () => redis.isReady,
+        activeRooms: createActiveRoomCount(redis),
+      });
+      const limits = createRateLimits(redis, env, metrics.rateLimited);
       const server = createServer(
         createApp({
           rooms: { store: rooms, tokens, origin },
           limits,
+          metrics,
           isReady: async () => fanout?.isReady() ?? true,
           writeRequestLog: () => {},
         }),
       );
-      const gateway = createRealtimeServer(server, origin, fanout?.isReady);
-      attachChatSocket(gateway, chats, tokens, redis, undefined, limits);
-      attachRoomSocket(gateway, rooms, tokens, undefined, limits);
+      const gateway = createRealtimeServer(
+        server,
+        origin,
+        fanout?.isReady,
+        metrics,
+      );
+      attachChatSocket(
+        gateway,
+        chats,
+        tokens,
+        redis,
+        undefined,
+        limits,
+        metrics,
+      );
+      attachRoomSocket(gateway, rooms, tokens, undefined, limits, metrics);
       fanout?.attach(gateway);
       await new Promise<void>((resolve) =>
         server.listen(0, "127.0.0.1", resolve),
@@ -138,6 +161,10 @@ async function fixture(lifetime: number, reservation = 30_000, replicas = 1) {
     keys,
     redis,
     rooms,
+    async scrape() {
+      const response = await client.get("/metrics").expect(200);
+      return response.text;
+    },
     failNextPublication() {
       if (firstPublisher?.type !== "return")
         throw new Error("Expected a Redis publisher");
@@ -426,7 +453,11 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
   async () => {
     const f = await fixture(9000, 2500);
     try {
+      const roomCount = async () =>
+        Number((await f.scrape()).match(/^rooms_active (\d+)$/m)?.[1]);
+      const previous = await roomCount();
       const host = await f.create();
+      expect(await roomCount()).toBe(previous + 1);
       const { roomCode } = host;
       const hostSocket = await f.connect(host.guestToken);
       const live = event(hostSocket, "message:new");
@@ -440,6 +471,11 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
       await expect(
         hostSocket.timeout(1500).emitWithAck("message:send", first),
       ).resolves.toMatchObject({ ok: true, serverId: ack.serverId });
+      const metrics = await f.scrape();
+      expect(metrics).toMatch(/^messages_total\{mode="room"\} 1$/m);
+      expect(metrics).toMatch(
+        /^message_delivery_seconds_count\{mode="room"\} 1$/m,
+      );
 
       // Exercise the same bounded Redis write path without waiting on 200 network round trips.
       const parsedHost = { roomCode, guestId: host.guestId };
@@ -485,6 +521,7 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
         hostSocket.timeout(1500).emitWithAck("room:leave", { roomCode }),
       ).resolves.toMatchObject({ ok: true, reason: "empty" });
       expect(await f.keys(roomCode)).toEqual([]);
+      expect(await roomCount()).toBe(previous);
 
       const abandoned = await f.create();
       const dropped = await f.connect(abandoned.guestToken);
@@ -505,6 +542,8 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
       expect(await f.keys(short.roomCode)).toEqual([]);
       await f.redis.close();
       await f.client.post("/rooms").expect(503);
+      expect(await f.scrape()).toMatch(/^rooms_active nan$/im);
+      expect(await f.scrape()).toMatch(/^redis_up 0$/m);
       await f.expectNoRoomData();
     } finally {
       await f.clean();

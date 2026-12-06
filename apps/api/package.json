@@ -19,6 +19,7 @@
     "jose": "6.2.12",
     "mongoose": "9.12.2",
     "openid-client": "^6.8.8",
+    "prom-client": "15.1.3",
     "rate-limiter-flexible": "11.7.1",
     "redis": "^6.3.0",
     "socket.io": "^4.8.4",
