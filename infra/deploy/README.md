@@ -25,7 +25,7 @@ A fresh bootstrap requires empty stateless slots. If stateless services already 
 
 Use the same deploy command with the new pair of digest references. The host first validates the Compose model and makes the release images available locally. Each API replica has its own Compose service. Updating one service waits for its own `/readyz` response and a WebSocket round trip through Nginx before the next service is touched. The probe sends a Socket.IO CONNECT over an Engine.IO WebSocket and requires a namespace acknowledgement containing a session ID. The final step replaces Nginx if its image or configuration changed and repeats the WebSocket check. Replacing the single Nginx container briefly interrupts edge connections. `ROLLOUT_CHECK_SECONDS` sets the retry window per probe (default 60).
 
-Nginx and Prometheus resolve all three API slots by the shared `app` DNS name on their respective networks. The API drain grace period and the loopback-only Nginx port come from the base Compose file. The host's public TLS ingress forwards to that port.
+Nginx and Prometheus resolve all three API slots by the shared `app` DNS name on their respective networks. The API drain grace period and the loopback-only HTTP port come from the base Compose file.
 
 A failed update automatically reapplies the last verified image pair and rechecks the services. If restoration also fails, correct the host or datastore issue and run the command again. The durable journal marks in-progress work before the first replacement. On the next invocation, the command reconciles interrupted updates to the verified release before processing the requested operation.
 
@@ -36,3 +36,25 @@ infra/deploy/rollout.py rollback
 ```
 
 A successful rollback records the release it replaced as the new predecessor. Redeploying the current pair preserves the predecessor. Release commands only manage the API slots and Nginx. MongoDB, Redis, their volumes, and the runtime secrets follow their own operating procedures.
+
+## Public HTTPS
+
+Obtain a trusted certificate for the exact public name or IP address. Store
+`fullchain.pem` and `privkey.pem` in a directory beneath the root-only
+`/etc/messaging-app` directory. Give the Nginx container user (UID 101)
+read access to both files and traversal access to the certificate directory.
+Use the same directory for deployment and rollback, and keep it readable
+for certificate renewal.
+
+Export `ROLLOUT_TLS_DIRECTORY=/etc/messaging-app/tls/live` before running
+`rollout.py`. It enables the TLS listener in the Nginx container on host
+port 443. Use `ROLLOUT_TLS_ADDRESS=127.0.0.1` and `ROLLOUT_TLS_PORT` for a
+local rehearsal. Set `APP_ORIGIN` to the public HTTPS origin. If account
+sign-in is enabled, enter that origin's `/auth/callback` on the Google
+OAuth client and set `GOOGLE_CALLBACK_URL` to the same URL.
+
+From outside the host, check the certificate and HTTP route with
+`curl -fsS "$APP_ORIGIN/health"`. Use a browser at the same origin to
+create a guest room and exchange a message over WSS. Readiness and real
+Socket.IO connectivity through Nginx are also checked during every
+release.

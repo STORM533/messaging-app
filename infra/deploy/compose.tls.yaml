@@ -1,0 +1,8 @@
+# Publish only the TLS listener. The base HTTP port stays on loopback.
+services:
+  nginx:
+    ports:
+      - "${ROLLOUT_TLS_ADDRESS:-0.0.0.0}:${ROLLOUT_TLS_PORT:-443}:8443"
+    volumes:
+      - ./infra/deploy/nginx-tls.conf:/etc/nginx/tls/listener.conf:ro
+      - ${ROLLOUT_TLS_DIRECTORY:?supply the host certificate directory}:/etc/nginx/certificates:ro

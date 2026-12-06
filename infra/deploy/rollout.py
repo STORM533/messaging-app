@@ -58,6 +58,13 @@ class Host:
             self.compose.extend(["--env-file", env_file])
         self.compose.extend(["-f", str(ROOT / "compose.yaml")])
         self.compose.extend(["-f", str(HERE / "compose.production.yaml")])
+        if tls_directory := os.environ.get("ROLLOUT_TLS_DIRECTORY"):
+            if not Path(tls_directory).is_absolute():
+                raise ValueError("ROLLOUT_TLS_DIRECTORY must be an absolute path")
+            for filename in ("fullchain.pem", "privkey.pem"):
+                if not (Path(tls_directory) / filename).is_file():
+                    raise ValueError(f"Missing TLS file: {filename}")
+            self.compose.extend(["-f", str(HERE / "compose.tls.yaml")])
         self.probe = (HERE / "probe.mjs").read_text()
         self.wait = int(os.environ.get("ROLLOUT_CHECK_SECONDS", "60"))
         if self.wait < 1:
