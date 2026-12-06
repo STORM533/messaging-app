@@ -8,6 +8,7 @@ import request from "supertest";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createApp } from "../../src/app.js";
+import { createRealtimeFanout } from "../../src/infrastructure/websocket/fanout.js";
 import { createRealtimeServer } from "../../src/infrastructure/websocket/server.js";
 import { createAppTokens } from "../../src/modules/auth/tokens.js";
 import { createChatStore } from "../../src/modules/conversations/chat-store.js";
@@ -26,7 +27,7 @@ const seat = z.object({
   expiresAt: z.number(),
 });
 
-async function fixture(lifetime: number, reservation = 30_000) {
+async function fixture(lifetime: number, reservation = 30_000, replicas = 1) {
   if (!mongoUrl || !redisUrl)
     throw new Error("Expected isolated MongoDB and Redis");
   const mongo = await mongoose
@@ -39,25 +40,42 @@ async function fixture(lifetime: number, reservation = 30_000) {
   await redis.connect();
   const tokens = createAppTokens(origin, signingKey);
   const rooms = createRoomStore(redis, tokens, lifetime, reservation);
-  const server = createServer(
-    createApp({
-      rooms: { store: rooms, tokens, origin },
-      isReady: async () => true,
-      writeRequestLog: () => {},
+  const chats = createChatStore(mongo);
+  const nodes = await Promise.all(
+    Array.from({ length: replicas }, async () => {
+      const fanout = replicas === 1 ? undefined : createRealtimeFanout(redis);
+      const server = createServer(
+        createApp({
+          rooms: { store: rooms, tokens, origin },
+          isReady: async () => fanout?.isReady() ?? true,
+          writeRequestLog: () => {},
+        }),
+      );
+      const gateway = createRealtimeServer(server, origin, fanout?.isReady);
+      attachChatSocket(gateway, chats, tokens, redis);
+      attachRoomSocket(gateway, rooms, tokens);
+      fanout?.attach(gateway);
+      await new Promise<void>((resolve) =>
+        server.listen(0, "127.0.0.1", resolve),
+      );
+      const address = server.address();
+      if (!address || typeof address === "string")
+        throw new Error("Missing test server address");
+      await request(server).get("/healthz").expect(200);
+      await vi.waitFor(() => expect(fanout?.isReady() ?? true).toBe(true), {
+        timeout: 2000,
+      });
+      return {
+        server,
+        gateway,
+        fanout,
+        base: `http://127.0.0.1:${address.port}`,
+      };
     }),
   );
-  const gateway = createRealtimeServer(server, origin);
-  attachChatSocket(gateway, createChatStore(mongo), tokens, redis);
-  attachRoomSocket(gateway, rooms, tokens);
-
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (!address || typeof address === "string")
-    throw new Error("Missing test server address");
-  const base = `http://127.0.0.1:${address.port}`;
   const sockets: Socket[] = [];
   const roomCodes: string[] = [];
-  const client = request(server);
+  const client = request(nodes[0]!.server);
   async function keys(code: string) {
     const result: string[] = [];
     for await (const page of redis.scanIterator({ MATCH: `room:${code}*` }))
@@ -73,8 +91,8 @@ async function fixture(lifetime: number, reservation = 30_000) {
     return connectNamespace(newManager(requestOrigin), token, namespace);
   }
 
-  function newManager(requestOrigin = origin) {
-    return new Manager(base, {
+  function newManager(requestOrigin = origin, replica = 0) {
+    return new Manager(nodes[replica]!.base, {
       transports: ["websocket"],
       extraHeaders: { Origin: requestOrigin },
       reconnection: false,
@@ -123,7 +141,12 @@ async function fixture(lifetime: number, reservation = 30_000) {
     join: (code: string) => client.post(`/rooms/${code}/join`),
     async clean() {
       sockets.forEach((socket) => socket.disconnect());
-      await gateway.close();
+      await Promise.all(
+        nodes.map(async ({ gateway, fanout }) => {
+          await gateway.close();
+          fanout?.close();
+        }),
+      );
       if (redis.isOpen) {
         for (const code of roomCodes) {
           const found = await keys(code);
@@ -159,7 +182,7 @@ function event(socket: Socket, name: string) {
 it.runIf(Boolean(mongoUrl && redisUrl))(
   "serializes joins, isolates namespaces and enforces host controls",
   async () => {
-    const f = await fixture(120_000);
+    const f = await fixture(120_000, 30_000, 3);
     try {
       const host = await f.create();
       const { roomCode } = host;
@@ -193,7 +216,7 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
         .expect(403);
 
       const hostSocket = await f.connect(host.guestToken);
-      const shared = f.newManager();
+      const shared = f.newManager(origin, 1);
       const guestSocket = await f.connectNamespace(
         shared,
         participant.guestToken,
@@ -232,7 +255,11 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
         }),
       ).resolves.toMatchObject({ ok: false, code: "invalid_request" });
 
-      const stale = await f.connect(participant.guestToken);
+      const stale = await f.connectNamespace(
+        f.newManager(origin, 2),
+        participant.guestToken,
+        "/room",
+      );
       const staleMessages = vi.fn();
       stale.on("message:new", staleMessages);
       const staleClosed = event(stale, "room:closed");

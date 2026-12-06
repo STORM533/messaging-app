@@ -104,7 +104,8 @@ export function attachRoomSocket(
     ]);
     if (snapshots.get(code) === version || !devices.length) return;
     if (namespace.adapter.rooms.has(scope(code))) snapshots.set(code, version);
-    namespace.to(devices).emit("room:state", state);
+    // Each replica surveys its own connections and sends state to those tabs.
+    namespace.local.to(devices).emit("room:state", state);
   }
 
   namespace.use(async (socket, next) => {
