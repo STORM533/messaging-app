@@ -96,6 +96,9 @@ The optional monitoring overlay collects metrics from all three replicas and
 provides a Grafana dashboard. See the [monitoring guide](docs/monitoring.md)
 for startup, metric definitions, and alert settings.
 
+The [security guide](docs/security.md) documents the architecture, trust
+boundaries, and STRIDE threat model.
+
 ## Develop and verify
 
 Use Node.js `24.22.1` (see `.nvmrc`) and npm `12.2.1`. The repository
