@@ -3,6 +3,7 @@ import { createApp } from "./app.js";
 import { loadAuthEnv } from "./config/auth-env.js";
 import { loadEnv } from "./config/env.js";
 import { startDatastores } from "./infrastructure/datastores.js";
+import { createDrain } from "./infrastructure/drain.js";
 import { createRealtimeFanout } from "./infrastructure/websocket/fanout.js";
 import { createRealtimeServer } from "./infrastructure/websocket/server.js";
 import { googleConfiguration } from "./modules/auth/oidc.js";
@@ -19,7 +20,13 @@ const {
   ROOM_TTL_SECONDS,
 } = loadEnv(process.env);
 const auth = loadAuthEnv(process.env);
-const { isReady, mongo, redis } = startDatastores(MONGODB_URI, REDIS_URL);
+const {
+  isReady,
+  mongo,
+  redis,
+  close: closeDatastores,
+} = startDatastores(MONGODB_URI, REDIS_URL);
+const drain = createDrain();
 const tokens = auth ? createAppTokens(auth.origin, auth.signingKey) : undefined;
 const chats = auth?.google ? createChatStore(mongo) : undefined;
 const rooms = tokens
@@ -29,6 +36,7 @@ const fanout = auth ? createRealtimeFanout(redis) : undefined;
 
 const app = createApp({
   isReady: async () => (!fanout || fanout.isReady()) && (await isReady()),
+  isDraining: drain.isDraining,
   ...(auth?.google &&
     tokens &&
     chats && {
@@ -50,14 +58,44 @@ const app = createApp({
   writeRequestLog: (record) => console.log(JSON.stringify(record)),
 });
 const server = createServer(app);
-if (auth && tokens && rooms && fanout) {
-  const io = createRealtimeServer(server, auth.origin, fanout.isReady);
-  if (chats) attachChatSocket(io, chats, tokens, redis);
-  attachRoomSocket(io, rooms, tokens);
+const io =
+  auth && fanout
+    ? createRealtimeServer(
+        server,
+        auth.origin,
+        () => !drain.isDraining() && fanout.isReady(),
+      )
+    : undefined;
+if (io && tokens && rooms && fanout) {
+  if (chats) attachChatSocket(io, chats, tokens, redis, drain);
+  attachRoomSocket(io, rooms, tokens, drain);
   fanout.attach(io);
-  server.once("close", fanout.close);
 }
 
 server.listen(port, () => {
   console.log(JSON.stringify({ event: "api_listening", port }));
 });
+
+function stop(signal: NodeJS.Signals) {
+  if (drain.isDraining()) return;
+  const idle = drain.start();
+  const timer = setTimeout(() => {
+    console.error(JSON.stringify({ event: "api_drain_timeout", signal }));
+    process.exit(1);
+  }, 19_000).unref();
+  void (async () => {
+    await idle;
+    if (io) await io.close();
+    else await new Promise<void>((resolve) => server.close(() => resolve()));
+    fanout?.close();
+    await closeDatastores();
+    clearTimeout(timer);
+    console.log(JSON.stringify({ event: "api_drained", signal }));
+  })().catch(() => {
+    console.error(JSON.stringify({ event: "api_drain_failed", signal }));
+    process.exitCode = 1;
+  });
+}
+
+process.once("SIGTERM", stop);
+process.once("SIGINT", stop);

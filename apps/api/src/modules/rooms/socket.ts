@@ -1,6 +1,7 @@
 import { decodeJwt } from "jose";
 import type { Namespace, Server } from "socket.io";
 import { z } from "zod";
+import type { Drain } from "../../infrastructure/drain.js";
 import type { AppTokens, GuestIdentity } from "../auth/tokens.js";
 import { clientMessageId, messageBody } from "../messages/message-input.js";
 import {
@@ -64,6 +65,7 @@ export function attachRoomSocket(
   io: Server,
   rooms: RoomStore,
   tokens: AppTokens,
+  drain?: Drain,
 ) {
   // The room and persistent chat namespaces share one Engine.IO transport.
   const namespace = io.of("/room") as unknown as Namespace<
@@ -109,7 +111,9 @@ export function attachRoomSocket(
   }
 
   namespace.use(async (socket, next) => {
+    const finish = drain?.enter();
     try {
+      if (drain && !finish) throw new Error("unavailable");
       const input = handshake.safeParse(socket.handshake.auth);
       const guest = input.success
         ? await tokens.readGuest(input.data.token)
@@ -125,6 +129,8 @@ export function attachRoomSocket(
       next();
     } catch (error) {
       next(new Error(error instanceof RoomError ? error.code : "unavailable"));
+    } finally {
+      finish?.();
     }
   });
 
@@ -169,7 +175,9 @@ export function attachRoomSocket(
     ): Listener {
       return async (input, reply) => {
         const parsed = schema.safeParse(input);
+        const finish = drain?.enter();
         try {
+          if (drain && !finish) throw new Error("unavailable");
           if (
             Date.now() >= expiresAt ||
             (parsed.success && parsed.data.roomCode !== code)
@@ -200,6 +208,8 @@ export function attachRoomSocket(
           };
           if (typeof reply === "function") reply(failure);
           else socket.emit("error", failure);
+        } finally {
+          finish?.();
         }
       };
     }

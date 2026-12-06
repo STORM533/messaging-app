@@ -24,6 +24,7 @@ interface AppOptions {
   auth?: AuthOptions;
   chats?: ChatStore;
   rooms?: { store: RoomStore; tokens: AppTokens; origin: string };
+  isDraining?: () => boolean;
   isReady: () => Promise<boolean>;
   writeRequestLog: (record: RequestLog) => void;
 }
@@ -53,6 +54,7 @@ export function createApp({
   auth,
   chats,
   rooms,
+  isDraining,
   isReady,
   writeRequestLog,
 }: AppOptions) {
@@ -77,8 +79,6 @@ export function createApp({
     next();
   });
 
-  app.use(express.json({ inflate: false }));
-
   const live: RequestHandler = (_request, response) => {
     response.status(200).json({ status: "ok" });
   };
@@ -86,12 +86,22 @@ export function createApp({
   app.get("/healthz", live);
 
   app.get("/readyz", async (_request, response) => {
-    if (await isReady()) {
+    if (!isDraining?.() && (await isReady())) {
       response.status(200).json({ status: "ready" });
       return;
     }
     response.status(503).json({ status: "not_ready" });
   });
+
+  app.use((_request, response, next) => {
+    if (isDraining?.()) {
+      response.setHeader("Connection", "close");
+      response.status(503).json({ status: "unavailable" });
+      return;
+    }
+    next();
+  });
+  app.use(express.json({ inflate: false }));
 
   if (auth) {
     registerAuthRoutes(app, auth);

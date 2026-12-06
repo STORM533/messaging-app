@@ -1,6 +1,7 @@
 import type { Namespace, Server } from "socket.io";
 import type { RedisClientType } from "redis";
 import { z } from "zod";
+import type { Drain } from "../../infrastructure/drain.js";
 import type { AppTokens } from "../auth/tokens.js";
 import { objectId, sendMessageInput } from "../messages/message-input.js";
 import type { ReceiptState } from "../messages/receipts.js";
@@ -90,6 +91,7 @@ export function attachChatSocket(
   chats: ChatStore,
   tokens: AppTokens,
   redis: Pick<RedisClientType, "eval">,
+  drain?: Drain,
 ) {
   const presence = createPresence(redis);
   // Each namespace defines its own event contract on the shared transport.
@@ -101,6 +103,10 @@ export function attachChatSocket(
   >;
   namespace.use(async (socket, next) => {
     try {
+      if (drain?.isDraining()) {
+        next(new Error("unavailable"));
+        return;
+      }
       const input = handshake.safeParse(socket.handshake.auth);
       const user = input.success
         ? await tokens.readAccess(input.data.token)
@@ -174,29 +180,49 @@ export function attachChatSocket(
       else socket.emit("error", error);
     }
 
-    socket.on("presence:get", async (payload, reply) => {
-      const input = chatInput.safeParse(payload);
-      if (!input.success || typeof reply !== "function") {
-        report(reply, { ok: false, code: "invalid_request" });
-        return;
-      }
-      try {
-        const members = await chats.memberIds(userId, input.data.chatId);
-        if (!members.length) {
-          reply({ ok: false, code: "not_found" });
+    function track<Result>(
+      listener: PayloadListener<Result>,
+    ): PayloadListener<Result> {
+      return async (payload, reply) => {
+        const finish = drain?.enter();
+        if (drain && !finish) {
+          report(reply, { ok: false, code: "unavailable" });
           return;
         }
-        const states = await Promise.all(
-          members.map(async (id): Promise<PresenceState> => ({
-            userId: id,
-            state: (await presence.read(id)).online ? "online" : "offline",
-          })),
-        );
-        reply({ ok: true, members: states });
-      } catch (error) {
-        reply(failure(error));
-      }
-    });
+        try {
+          await listener(payload, reply);
+        } finally {
+          finish?.();
+        }
+      };
+    }
+
+    socket.on(
+      "presence:get",
+      track(async (payload, reply) => {
+        const input = chatInput.safeParse(payload);
+        if (!input.success || typeof reply !== "function") {
+          report(reply, { ok: false, code: "invalid_request" });
+          return;
+        }
+        try {
+          const members = await chats.memberIds(userId, input.data.chatId);
+          if (!members.length) {
+            reply({ ok: false, code: "not_found" });
+            return;
+          }
+          const states = await Promise.all(
+            members.map(async (id): Promise<PresenceState> => ({
+              userId: id,
+              state: (await presence.read(id)).online ? "online" : "offline",
+            })),
+          );
+          reply({ ok: true, members: states });
+        } catch (error) {
+          reply(failure(error));
+        }
+      }),
+    );
 
     function typing(state: "start" | "stop"): PayloadListener<{ ok: true }> {
       return async (payload, reply) => {
@@ -224,45 +250,48 @@ export function attachChatSocket(
       };
     }
 
-    socket.on("typing:start", typing("start"));
-    socket.on("typing:stop", typing("stop"));
+    socket.on("typing:start", track(typing("start")));
+    socket.on("typing:stop", track(typing("stop")));
 
-    socket.on("message:send", async (payload, reply) => {
-      const input = sendMessageInput.safeParse(payload);
-      if (!input.success) {
-        report(reply, { ok: false, code: "invalid_request" });
-        return;
-      }
-
-      let result: Awaited<ReturnType<ChatStore["send"]>>;
-      try {
-        result = await chats.send(userId, input.data);
-      } catch (error) {
-        report(reply, failure(error));
-        return;
-      }
-
-      const { message, inserted } = result;
-      const ack = {
-        clientMsgId: message.clientMsgId,
-        serverId: message.id,
-        createdAt: message.createdAt,
-      };
-      socket.emit("message:ack", ack);
-      if (typeof reply === "function") reply({ ok: true, ...ack });
-      if (!inserted) return;
-
-      try {
-        const memberIds = await chats.memberIds(userId, message.chatId);
-        if (memberIds.length) {
-          namespace
-            .to(memberIds.map(deliveryRoom))
-            .emit("message:new", message);
+    socket.on(
+      "message:send",
+      track(async (payload, reply) => {
+        const input = sendMessageInput.safeParse(payload);
+        if (!input.success) {
+          report(reply, { ok: false, code: "invalid_request" });
+          return;
         }
-      } catch {
-        socket.emit("error", { ok: false, code: "delivery_unavailable" });
-      }
-    });
+
+        let result: Awaited<ReturnType<ChatStore["send"]>>;
+        try {
+          result = await chats.send(userId, input.data);
+        } catch (error) {
+          report(reply, failure(error));
+          return;
+        }
+
+        const { message, inserted } = result;
+        const ack = {
+          clientMsgId: message.clientMsgId,
+          serverId: message.id,
+          createdAt: message.createdAt,
+        };
+        socket.emit("message:ack", ack);
+        if (typeof reply === "function") reply({ ok: true, ...ack });
+        if (!inserted) return;
+
+        try {
+          const memberIds = await chats.memberIds(userId, message.chatId);
+          if (memberIds.length) {
+            namespace
+              .to(memberIds.map(deliveryRoom))
+              .emit("message:new", message);
+          }
+        } catch {
+          socket.emit("error", { ok: false, code: "delivery_unavailable" });
+        }
+      }),
+    );
 
     async function advanceReceipt(
       chatId: string,
@@ -291,48 +320,57 @@ export function attachChatSocket(
       }
     }
 
-    socket.on("message:delivered", async (payload, reply) => {
-      const input = deliveredInput.safeParse(payload);
-      if (!input.success) {
-        report(reply, { ok: false, code: "invalid_request" });
-        return;
-      }
-      await advanceReceipt(
-        input.data.chatId,
-        input.data.lastDeliveredId,
-        "delivered",
-        reply,
-      );
-    });
+    socket.on(
+      "message:delivered",
+      track(async (payload, reply) => {
+        const input = deliveredInput.safeParse(payload);
+        if (!input.success) {
+          report(reply, { ok: false, code: "invalid_request" });
+          return;
+        }
+        await advanceReceipt(
+          input.data.chatId,
+          input.data.lastDeliveredId,
+          "delivered",
+          reply,
+        );
+      }),
+    );
 
-    socket.on("message:read", async (payload, reply) => {
-      const input = readInput.safeParse(payload);
-      if (!input.success) {
-        report(reply, { ok: false, code: "invalid_request" });
-        return;
-      }
-      await advanceReceipt(
-        input.data.chatId,
-        input.data.lastReadId,
-        "read",
-        reply,
-      );
-    });
+    socket.on(
+      "message:read",
+      track(async (payload, reply) => {
+        const input = readInput.safeParse(payload);
+        if (!input.success) {
+          report(reply, { ok: false, code: "invalid_request" });
+          return;
+        }
+        await advanceReceipt(
+          input.data.chatId,
+          input.data.lastReadId,
+          "read",
+          reply,
+        );
+      }),
+    );
 
-    socket.on("message:resume", async (payload, reply) => {
-      const input = resumeInput.safeParse(payload);
-      if (!input.success || typeof reply !== "function") {
-        report(reply, { ok: false, code: "invalid_request" });
-        return;
-      }
-      const { chatId, after, limit } = input.data;
-      try {
-        const page = await chats.history(userId, chatId, { after, limit });
-        reply({ ok: true, ...page });
-      } catch (error) {
-        reply(failure(error));
-      }
-    });
+    socket.on(
+      "message:resume",
+      track(async (payload, reply) => {
+        const input = resumeInput.safeParse(payload);
+        if (!input.success || typeof reply !== "function") {
+          report(reply, { ok: false, code: "invalid_request" });
+          return;
+        }
+        const { chatId, after, limit } = input.data;
+        try {
+          const page = await chats.history(userId, chatId, { after, limit });
+          reply({ ok: true, ...page });
+        } catch (error) {
+          reply(failure(error));
+        }
+      }),
+    );
   });
 
   return io;

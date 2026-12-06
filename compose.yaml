@@ -8,6 +8,7 @@ x-mongo-image: &mongo-image mongo:8.0.38-noble@sha256:52afee5c058069f3b4c1517eaf
 services:
   app:
     <<: *restricted-service
+    stop_grace_period: 20s
     deploy:
       replicas: 3
     build:
