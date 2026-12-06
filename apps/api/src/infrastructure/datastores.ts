@@ -8,7 +8,7 @@ export function startDatastores(mongoUri: string, redisUrl: string) {
   const redis = createClient({
     url: redisUrl,
     disableOfflineQueue: true,
-    commandsQueueMaxLength: 4,
+    commandsQueueMaxLength: 128,
     pingInterval: 5000,
     socket: {
       connectTimeout: 1000,
@@ -22,9 +22,10 @@ export function startDatastores(mongoUri: string, redisUrl: string) {
   // The health contract exposes only whether both checks succeeded.
   mongo.on("error", () => {});
   redis.on("error", () => {});
+  let closing = false;
 
   async function connectMongo() {
-    for (;;) {
+    while (!closing) {
       try {
         await mongo.openUri(mongoUri, {
           serverSelectionTimeoutMS: 1000,
@@ -48,5 +49,14 @@ export function startDatastores(mongoUri: string, redisUrl: string) {
     },
     async () => redis.isReady && (await redis.ping()) === "PONG",
   );
-  return { isReady, mongo, redis };
+  return {
+    isReady,
+    mongo,
+    redis,
+    async close() {
+      closing = true;
+      if (redis.isOpen) redis.destroy();
+      await mongo.destroy();
+    },
+  };
 }

@@ -13,6 +13,14 @@ describe("loadEnv", () => {
       NODE_ENV: "development",
       PORT: 3000,
       ROOM_TTL_SECONDS: 1800,
+      TRUST_PROXY_IP: false,
+      RATE_LIMIT_WINDOW_SECONDS: 60,
+      RATE_LIMIT_BLOCK_SECONDS: 90,
+      RATE_LIMIT_IP_POINTS: 480,
+      RATE_LIMIT_USER_POINTS: 180,
+      RATE_LIMIT_SOCKET_POINTS: 120,
+      RATE_LIMIT_GUEST_POINTS: 120,
+      RATE_LIMIT_ROOM_CODE_POINTS: 40,
     });
     expect(
       loadEnv({ ...local, NODE_ENV: "production", PORT: "8080" }).PORT,

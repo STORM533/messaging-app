@@ -8,6 +8,9 @@ x-mongo-image: &mongo-image mongo:8.0.38-noble@sha256:52afee5c058069f3b4c1517eaf
 services:
   app:
     <<: *restricted-service
+    stop_grace_period: 20s
+    deploy:
+      replicas: 3
     build:
       context: .
       target: api
@@ -22,6 +25,14 @@ services:
       APP_ORIGIN: ${APP_ORIGIN:-}
       ROOM_TTL_SECONDS: ${ROOM_TTL_SECONDS:-1800}
       APP_JWT_KEY: ${APP_JWT_KEY:-}
+      TRUST_PROXY_IP: "true"
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+      RATE_LIMIT_BLOCK_SECONDS: ${RATE_LIMIT_BLOCK_SECONDS:-90}
+      RATE_LIMIT_IP_POINTS: ${RATE_LIMIT_IP_POINTS:-480}
+      RATE_LIMIT_USER_POINTS: ${RATE_LIMIT_USER_POINTS:-180}
+      RATE_LIMIT_SOCKET_POINTS: ${RATE_LIMIT_SOCKET_POINTS:-120}
+      RATE_LIMIT_GUEST_POINTS: ${RATE_LIMIT_GUEST_POINTS:-120}
+      RATE_LIMIT_ROOM_CODE_POINTS: ${RATE_LIMIT_ROOM_CODE_POINTS:-40}
     depends_on:
       mongo-init:
         condition: service_completed_successfully
@@ -38,7 +49,7 @@ services:
         - CMD
         - node
         - -e
-        - "fetch('http://127.0.0.1:3000/healthz').then(response => process.exit(response.ok ? 0 : 1), () => process.exit(1))"
+        - "fetch('http://127.0.0.1:3000/readyz').then(response => process.exit(response.ok ? 0 : 1), () => process.exit(1))"
       interval: 5s
       timeout: 2s
       retries: 3

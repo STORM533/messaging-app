@@ -16,16 +16,18 @@ curl -fsS http://127.0.0.1:8080/health
 ```
 
 Open [http://127.0.0.1:8080](http://127.0.0.1:8080) for the web scaffold.
-Only Nginx publishes a host port. Set `MESSAGING_PORT` before startup to use
-a different loopback port. MongoDB and Redis stay on the private data network.
-Use this command to check API readiness inside the stack:
+Only Nginx publishes a host port. It routes requests and WebSocket upgrades to
+three API replicas. Set `MESSAGING_PORT` before startup to use a different
+loopback port. MongoDB and Redis stay on the private data network. Check
+readiness on replica 1 with this command:
 
 ```sh
-docker compose exec -T app node -e 'fetch("http://127.0.0.1:3000/readyz").then(async r => { console.log(r.status, await r.text()); process.exitCode = r.ok ? 0 : 1 })'
+docker compose exec -T --index 1 app node -e 'fetch("http://127.0.0.1:3000/readyz").then(async r => { console.log(r.status, await r.text()); process.exitCode = r.ok ? 0 : 1 })'
 ```
 
-The API is live while its HTTP server responds. Readiness requires both
-MongoDB and Redis to respond. Use `docker compose down` to stop the stack
+The API is live while its HTTP server responds. Readiness requires MongoDB,
+Redis, and active adapter connections when WebSockets are enabled. Use
+`docker compose down` to stop the stack
 and keep its MongoDB volume. To enable local sign-in, follow the
 [Google configuration instructions](docs/configuration.md#google-sign-in).
 
@@ -47,6 +49,9 @@ persisted server ID. Retry with the same client message ID and body to
 retrieve the original acknowledgement. Use `message:resume` with
 `chatId` and the last seen server ID as `after` for ascending catch-up.
 Merge replay and live events by server ID and order by sequence.
+The Redis adapter forwards live events across replicas. If the Redis
+connection drops, clients reconnect and recover persistent messages from
+MongoDB using the same resume cursor.
 Messages may contain up to 2,000 UTF-8 bytes. Use `message:delivered`
 or `message:read` with a chat ID and the last delivered or read server ID.
 History and resume include current receipt cursors, and the chat list

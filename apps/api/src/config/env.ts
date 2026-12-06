@@ -26,6 +26,15 @@ function isRedisUrl(value: string): boolean {
   }
 }
 
+function positiveInt(fallback: number, max: number) {
+  return z
+    .string()
+    .regex(/^\d+$/)
+    .transform(Number)
+    .pipe(z.int().min(1).max(max))
+    .default(fallback);
+}
+
 const envSchema = z.object({
   NODE_ENV: z
     .enum(["development", "test", "production"])
@@ -44,6 +53,17 @@ const envSchema = z.object({
     .default(1800),
   MONGODB_URI: z.string().min(1).refine(isMongoUri),
   REDIS_URL: z.string().min(1).refine(isRedisUrl),
+  TRUST_PROXY_IP: z
+    .enum(["false", "true"])
+    .default("false")
+    .transform((value) => value === "true"),
+  RATE_LIMIT_WINDOW_SECONDS: positiveInt(60, 3600),
+  RATE_LIMIT_BLOCK_SECONDS: positiveInt(90, 3600),
+  RATE_LIMIT_IP_POINTS: positiveInt(480, 100_000),
+  RATE_LIMIT_USER_POINTS: positiveInt(180, 100_000),
+  RATE_LIMIT_SOCKET_POINTS: positiveInt(120, 100_000),
+  RATE_LIMIT_GUEST_POINTS: positiveInt(120, 100_000),
+  RATE_LIMIT_ROOM_CODE_POINTS: positiveInt(40, 100_000),
 });
 
 export function loadEnv(source: NodeJS.ProcessEnv) {
