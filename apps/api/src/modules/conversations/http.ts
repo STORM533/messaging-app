@@ -67,6 +67,7 @@ export function registerChatRoutes(
         response.status(401).json({ status: "unauthorized" });
         return;
       }
+      response.locals.userId = principal.userId;
       const rejection = await limits?.check(["user", principal.userId]);
       if (rejection) {
         replyToLimit(response, rejection);

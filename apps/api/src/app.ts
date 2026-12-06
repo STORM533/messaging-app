@@ -16,6 +16,7 @@ import { registerAuthRoutes, type AuthOptions } from "./modules/auth/http.js";
 interface RequestLog {
   event: "http_request";
   requestId: string;
+  userId?: string;
   method: string;
   route: string;
   status: number;
@@ -73,6 +74,7 @@ export function createApp({
     response.setHeader("X-Request-Id", requestId);
     response.once("finish", () => {
       const path: unknown = request.route?.path;
+      const userId: unknown = response.locals.userId;
       const route = typeof path === "string" ? path : "unmatched";
       const durationMs = performance.now() - started;
       metrics?.observeHttp(
@@ -84,6 +86,7 @@ export function createApp({
       writeRequestLog({
         event: "http_request",
         requestId,
+        ...(typeof userId === "string" && { userId }),
         method: request.method,
         route,
         status: response.statusCode,

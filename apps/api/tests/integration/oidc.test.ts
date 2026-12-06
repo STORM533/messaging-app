@@ -314,7 +314,7 @@ it.runIf(Boolean(redisUrl && mongoUrl))(
       })
       .asPromise();
     try {
-      const { client, login, authorize } = fixture(mongo);
+      const { client, login, authorize, logs } = fixture(mongo);
       async function signIn() {
         const { cookie, destination } = await login();
         const response = await client
@@ -340,10 +340,24 @@ it.runIf(Boolean(redisUrl && mongoUrl))(
       }
 
       const session = await signIn();
-      await client
+      const identity = await createAppTokens(origin, signingKey).readAccess(
+        session.authorization.slice("Bearer ".length),
+      );
+      if (!identity) throw new Error("Expected a verified account");
+      const profile = await client
         .get("/me")
         .set("Authorization", session.authorization)
         .expect(200);
+      expect(logs).toContainEqual(
+        expect.objectContaining({
+          event: "http_request",
+          requestId: profile.get("X-Request-Id"),
+          route: "/me",
+          userId: identity.userId,
+        }),
+      );
+      expect(JSON.stringify(logs)).not.toContain(session.authorization);
+      expect(JSON.stringify(logs)).not.toContain(session.refreshCookie);
       await client
         .post("/auth/refresh")
         .set("Origin", "http://untrusted.example.test")

@@ -29,6 +29,10 @@ Edit its expression in
 [`rules.yml`](../infra/monitoring/prometheus/rules.yml) before starting
 a demo at a different time. View rule state in Grafana.
 
+Application HTTP logs include a request ID, route template, status, and
+duration. Requests with a verified account also include the internal user
+ID. Access to these logs belongs to operators.
+
 Stop the stack with:
 
 ```sh

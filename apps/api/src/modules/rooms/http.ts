@@ -51,6 +51,7 @@ export function registerRoomRoutes(
         response.status(401).json({ status: "unauthorized" });
         return;
       }
+      if (user) response.locals.userId = user.userId;
       if (!create && guest && guest.roomCode !== code.data) {
         response.status(401).json({ status: "unauthorized" });
         return;

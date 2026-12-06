@@ -64,6 +64,7 @@ export function registerAuthRoutes(
     onIdentity: async (identity, response) => {
       try {
         const user = await users.upsert(identity);
+        response.locals.userId = user.id;
         const session = await sessions.begin(user.id, {
           userAgent: response.req.get("User-Agent") ?? "",
         });
@@ -87,8 +88,8 @@ export function registerAuthRoutes(
     requireOrigin,
     async (request, response) => {
       const current = readCookie(request.headers.cookie, refreshCookie);
-      const identity =
-        current && limits ? await tokens.readRefresh(current) : undefined;
+      const identity = current ? await tokens.readRefresh(current) : undefined;
+      if (identity) response.locals.userId = identity.userId;
       const rejection =
         identity && (await limits?.check(["user", identity.userId]));
       if (rejection) {
@@ -115,6 +116,7 @@ export function registerAuthRoutes(
         unauthorized(response);
         return;
       }
+      response.locals.userId = user.userId;
       const rejection = await limits?.check(["user", user.userId]);
       if (rejection) {
         replyToLimit(response, rejection);
@@ -135,6 +137,7 @@ export function registerAuthRoutes(
       unauthorized(response);
       return;
     }
+    response.locals.userId = user.userId;
     const rejection = await limits?.check(["user", user.userId]);
     if (rejection) {
       replyToLimit(response, rejection);
