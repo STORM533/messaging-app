@@ -1,0 +1,14 @@
+# Bootstrap alongside compose.yaml before the first app release.
+services:
+  mongo:
+    restart: unless-stopped
+  redis:
+    restart: unless-stopped
+
+volumes:
+  mongo-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /srv/messaging-data/mongo
