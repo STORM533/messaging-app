@@ -97,7 +97,9 @@ provides a Grafana dashboard. See the [monitoring guide](docs/monitoring.md)
 for startup, metric definitions, and alert settings.
 
 The [security guide](docs/security.md) documents the architecture, trust
-boundaries, and STRIDE threat model.
+boundaries, and STRIDE threat model. Operators can use the
+[datastore recovery guide](docs/recovery.md) to rehearse a MongoDB restore
+or recover from a Redis restart.
 
 ## Develop and verify
 
