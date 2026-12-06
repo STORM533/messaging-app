@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 jobs:
-  verify:
-    name: Lint, types and unit tests
+  tests:
+    name: Build and test
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
@@ -81,3 +81,25 @@ jobs:
           TEST_CHAT_MONGODB_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true
           TEST_OIDC_REDIS_URL: redis://127.0.0.1:6379
         run: npm run test:e2e
+
+  supply-chain:
+    uses: ./.github/workflows/supply-chain.yml
+    permissions:
+      contents: read
+
+  verify:
+    name: Lint, types and unit tests
+    if: ${{ always() }}
+    needs: [tests, supply-chain]
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require every delivery check
+        env:
+          TEST_RESULT: ${{ needs.tests.result }}
+          SUPPLY_CHAIN_RESULT: ${{ needs.supply-chain.result }}
+        run: |
+          printf 'Build and tests %s\nSupply chain %s\n' "$TEST_RESULT" "$SUPPLY_CHAIN_RESULT"
+          test "$TEST_RESULT" = success
+          test "$SUPPLY_CHAIN_RESULT" = success
