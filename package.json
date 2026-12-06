@@ -6,12 +6,13 @@
     "dev:api": "npm run dev --workspace @messaging-app/api",
     "dev:web": "npm run dev --workspace @messaging-app/web",
     "build": "npm run build --workspaces --if-present",
-    "lint": "eslint apps packages eslint.config.js",
+    "lint": "eslint apps packages eslint.config.js playwright.config.ts",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "test:watch": "npm run test:watch --workspaces --if-present",
     "test:coverage": "npm run test:coverage --workspaces --if-present",
-    "format:check": "prettier --check \"apps/**/*.{ts,tsx,css,html,json}\" \"packages/**/*.{ts,json}\" \"*.{js,json}\""
+    "format:check": "prettier --check \"apps/**/*.{ts,tsx,css,html,json}\" \"packages/**/*.{ts,json}\" \"*.{js,json,ts}\"",
+    "test:e2e": "playwright test"
   },
   "repository": {
     "type": "git",

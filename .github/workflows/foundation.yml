@@ -70,3 +70,12 @@ jobs:
           TEST_CHAT_MONGODB_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true
           TEST_OIDC_REDIS_URL: redis://127.0.0.1:6379
         run: npm test
+      - name: Build the app
+        run: npm run build
+      - name: Install Chromium for Playwright
+        run: npm exec -- playwright install --with-deps chromium
+      - name: Run browser tests
+        env:
+          TEST_CHAT_MONGODB_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true
+          TEST_OIDC_REDIS_URL: redis://127.0.0.1:6379
+        run: npm run test:e2e

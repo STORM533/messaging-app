@@ -4,6 +4,13 @@ The API validates its process environment before starting. Supply secrets throug
 the runtime environment. Local environment files are ignored by Git, and
 `.env.example` provides blank placeholders for connection strings.
 
+The local `.env` can be empty when you run Compose with its defaults.
+Compose supplies private datastore URLs, the app port, a 30-minute room
+lifetime, and shared rate-limit defaults. Values in `.env` can override
+the public port, room lifetime, and limits. To enable sign-in or guest
+rooms, supply the required authentication settings through `.env` or an
+explicit private environment file.
+
 | Variable | Behavior |
 | --- | --- |
 | `NODE_ENV` | `development`, `test` or `production`. Defaults to `development`. |

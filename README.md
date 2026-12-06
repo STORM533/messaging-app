@@ -113,3 +113,17 @@ and supply the [API environment](docs/configuration.md) before running
 Run `npm run test:watch --workspace @messaging-app/api` and
 `npm run test:watch --workspace @messaging-app/web` in separate terminals
 to watch both suites. `npm run test:coverage` generates coverage reports.
+
+To run the two browser tests, install Chromium, build the app, and point
+the test command at a disposable MongoDB replica set and Redis:
+
+```sh
+npm exec -- playwright install chromium
+npm run build
+TEST_CHAT_MONGODB_URI='mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true' \
+TEST_OIDC_REDIS_URL=redis://127.0.0.1:6379 npm run test:e2e
+```
+
+Playwright starts a test server on loopback port 18085. Set
+`PLAYWRIGHT_PORT` to select a different port. The browser tests use a
+simulated Google issuer and create their own signing keys.
