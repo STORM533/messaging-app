@@ -150,6 +150,12 @@ end
 
 if pruned or (action ~= "inspect" and action ~= "history" and action ~= "view" and action ~= "rejoin") then align() end
 if code ~= "ok" then return {code} end
+local devices = {}
+for _, member in pairs(active) do
+  for id, deadline in pairs(member.devices) do
+    if deadline > now then table.insert(devices, id) end
+  end
+end
 return {"ok", redis.call("HGET", room, "hostGuestId"), tostring(expires),
-  redis.call("HGET", room, "locked"), ids, history, message, inserted}
+  redis.call("HGET", room, "locked"), ids, history, message, inserted, devices}
 `;

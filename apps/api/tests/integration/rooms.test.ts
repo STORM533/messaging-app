@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
+import { SignJWT } from "jose";
 import mongoose from "mongoose";
 import { createClient } from "redis";
-import { io, type Socket } from "socket.io-client";
+import { Manager, type Socket } from "socket.io-client";
 import request from "supertest";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -17,6 +18,7 @@ import { createRoomStore } from "../../src/modules/rooms/store.js";
 const mongoUrl = process.env.TEST_CHAT_MONGODB_URI;
 const redisUrl = process.env.TEST_OIDC_REDIS_URL;
 const origin = "http://localhost:8080";
+const signingKey = new Uint8Array(32).fill(20);
 const seat = z.object({
   roomCode: z.string().regex(/^[A-Z2-7]{8}$/),
   guestId: z.uuidv4(),
@@ -35,7 +37,7 @@ async function fixture(lifetime: number, reservation = 30_000) {
     .asPromise();
   const redis = createClient({ url: redisUrl });
   await redis.connect();
-  const tokens = createAppTokens(origin, new Uint8Array(32).fill(20));
+  const tokens = createAppTokens(origin, signingKey);
   const rooms = createRoomStore(redis, tokens, lifetime, reservation);
   const server = createServer(
     createApp({
@@ -68,15 +70,25 @@ async function fixture(lifetime: number, reservation = 30_000) {
     namespace = "/room",
     requestOrigin = origin,
   ) {
-    const socket = io(base + namespace, {
-      auth: { token },
-      forceNew: true,
+    return connectNamespace(newManager(requestOrigin), token, namespace);
+  }
+
+  function newManager(requestOrigin = origin) {
+    return new Manager(base, {
       transports: ["websocket"],
       extraHeaders: { Origin: requestOrigin },
       reconnection: false,
       autoConnect: false,
       timeout: 1000,
     });
+  }
+
+  async function connectNamespace(
+    manager: Manager,
+    token: string,
+    namespace: string,
+  ) {
+    const socket = manager.socket(namespace, { auth: { token } });
     sockets.push(socket);
     await new Promise<void>((resolve, reject) => {
       socket.once("connect", resolve);
@@ -90,10 +102,18 @@ async function fixture(lifetime: number, reservation = 30_000) {
     tokens,
     client,
     connect,
+    newManager,
+    connectNamespace,
     keys,
     redis,
     rooms,
-    mongo,
+    async expectNoRoomData() {
+      const collections = await mongo.listCollections();
+      for (const { name } of collections) {
+        expect(["chats", "messages", "receipts"]).toContain(name);
+        expect(await mongo.collection(name).countDocuments()).toBe(0);
+      }
+    },
     async create() {
       const response = await client.post("/rooms").expect(201);
       const result = seat.parse(response.body);
@@ -173,7 +193,22 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
         .expect(403);
 
       const hostSocket = await f.connect(host.guestToken);
-      const guestSocket = await f.connect(participant.guestToken);
+      const shared = f.newManager();
+      const guestSocket = await f.connectNamespace(
+        shared,
+        participant.guestToken,
+        "/room",
+      );
+      const shortAccess = await new SignJWT({ family: randomUUID() })
+        .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+        .setIssuer(origin)
+        .setAudience("messaging:user")
+        .setSubject("123456789012345678901234")
+        .setIssuedAt()
+        .setExpirationTime("2s")
+        .sign(signingKey);
+      const chatSocket = await f.connectNamespace(shared, shortAccess, "/chat");
+      const chatExpired = event(chatSocket, "disconnect");
       const typing = event(guestSocket, "typing:update");
       await expect(
         hostSocket.timeout(1500).emitWithAck("typing:start", { roomCode }),
@@ -196,6 +231,40 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
           body: "😀".repeat(501),
         }),
       ).resolves.toMatchObject({ ok: false, code: "invalid_request" });
+
+      const stale = await f.connect(participant.guestToken);
+      const staleMessages = vi.fn();
+      stale.on("message:new", staleMessages);
+      const staleClosed = event(stale, "room:closed");
+      const seatKey = `room:${roomCode}:guest:${participant.guestId}`;
+      const stored = await f.redis.get(seatKey);
+      if (!stored || !stale.id) throw new Error("Expected an active seat");
+      const reservation = z
+        .object({
+          deadline: z.number(),
+          devices: z.record(z.string(), z.number()),
+        })
+        .parse(JSON.parse(stored));
+      expect(reservation.devices[stale.id]).toBeGreaterThan(Date.now());
+      reservation.devices[stale.id] = Date.now() - 1000;
+      await f.redis.set(seatKey, JSON.stringify(reservation), {
+        expiration: { type: "KEEPTTL" },
+      });
+      const delivery = event(guestSocket, "message:new");
+      await expect(
+        hostSocket.timeout(1500).emitWithAck("message:send", {
+          roomCode,
+          clientMsgId: "active-device-only",
+          body: "hello",
+        }),
+      ).resolves.toMatchObject({ ok: true });
+      await expect(delivery).resolves.toMatchObject({ body: "hello" });
+      await expect(staleClosed).resolves.toEqual({ reason: "expired" });
+      expect(staleMessages).not.toHaveBeenCalled();
+      await expect(chatExpired).resolves.toBe("io server disconnect");
+      await expect(
+        guestSocket.timeout(1500).emitWithAck("room:join", { roomCode }),
+      ).resolves.toMatchObject({ ok: true });
 
       const removed = event(guestSocket, "room:closed");
       await expect(
@@ -236,7 +305,7 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
         .join(other.roomCode)
         .set("Authorization", "Bearer " + host.guestToken)
         .expect(401);
-      expect(await f.mongo.listCollections()).toEqual([]);
+      await f.expectNoRoomData();
     } finally {
       await f.clean();
     }
@@ -327,7 +396,7 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
       expect(await f.keys(short.roomCode)).toEqual([]);
       await f.redis.close();
       await f.client.post("/rooms").expect(503);
-      expect(await f.mongo.listCollections()).toEqual([]);
+      await f.expectNoRoomData();
     } finally {
       await f.clean();
     }

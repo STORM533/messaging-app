@@ -73,11 +73,12 @@ transfer the role. A disconnected participant can reclaim an existing
 seat for up to 30 seconds. `room:leave` releases the seat immediately.
 
 Send `message:send` with `roomCode`, `clientMsgId`, and `body`.
-Messages are limited to 2,000 UTF-8 bytes. The Redis history retains the
-most recent 200 messages, then deletes the room and its guest identities
-on closure or expiry. Guests need no account. The app reports closure
-through `room:closed`. The `typing:start` and `typing:stop` events
-notify the other room participants.
+Messages are limited to 2,000 UTF-8 bytes. Redis retains the most recent
+200 messages. Retrying with the same ID and body returns the original
+acknowledgement while that message is in history. Closure or expiry
+deletes the room, history, and guest identities. Guests need no account.
+The app reports closure through `room:closed`. The `typing:start` and
+`typing:stop` events notify the other room participants.
 
 ## Develop and verify
 

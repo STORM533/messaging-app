@@ -119,7 +119,7 @@ export function attachChatSocket(
   namespace.on("connection", (socket) => {
     const { userId, expiresAt } = socket.data;
     const expiry = setTimeout(
-      () => socket.disconnect(true),
+      () => socket.disconnect(),
       Math.max(0, expiresAt - Date.now()),
     );
     async function updatePresence(action: "touch" | "leave") {
@@ -150,7 +150,7 @@ export function attachChatSocket(
     socket.use((_event, next) => {
       if (Date.now() >= expiresAt) {
         next(new Error("unauthorized"));
-        socket.disconnect(true);
+        socket.disconnect();
         return;
       }
       next();
@@ -162,7 +162,7 @@ export function attachChatSocket(
         if (socket.connected) void updatePresence("touch").catch(() => {});
       },
       () => {
-        socket.disconnect(true);
+        socket.disconnect();
       },
     );
 

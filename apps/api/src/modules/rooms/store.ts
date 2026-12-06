@@ -29,6 +29,7 @@ const reply = z.tuple([
   z.array(z.string()),
   z.string(),
   z.union([z.literal(0), z.literal(1)]),
+  z.array(z.string()),
 ]);
 const errorCodes = z.enum([
   "collision",
@@ -111,6 +112,7 @@ export function createRoomStore(
         history,
         message,
         inserted,
+        devices,
       ] = parsed.data;
       const state: RoomState = {
         roomCode: code,
@@ -119,7 +121,7 @@ export function createRoomStore(
         locked: locked === "1",
         members,
       };
-      return { state, history, message, inserted };
+      return { state, history, message, inserted, devices };
     }
     const ended = z.tuple([z.enum(["ended", "empty"])]).safeParse(raw);
     if (ended.success) return { reason: ended.data[0] };
@@ -138,6 +140,17 @@ export function createRoomStore(
     const result = await run(code, action, guestId, device, data);
     if (!result.state) throw new RoomError("closed");
     return result.state;
+  }
+
+  async function survey(code: string, guest?: GuestIdentity, device?: string) {
+    const result = await run(
+      code,
+      guest ? "view" : "inspect",
+      guest?.guestId,
+      device,
+    );
+    if (!result.state) throw new RoomError("closed");
+    return { state: result.state, devices: result.devices };
   }
 
   async function admit(
@@ -179,8 +192,7 @@ export function createRoomStore(
     inspect: (code: string) => stateFor(code, "inspect"),
     verify: (guest: GuestIdentity) =>
       stateFor(guest.roomCode, "rejoin", guest.guestId),
-    view: (guest: GuestIdentity, device: string) =>
-      stateFor(guest.roomCode, "view", guest.guestId, device),
+    survey,
     attach: (guest: GuestIdentity, device: string) =>
       stateFor(guest.roomCode, "attach", guest.guestId, device),
     touch: (guest: GuestIdentity, device: string) =>
@@ -232,6 +244,7 @@ export function createRoomStore(
         state: result.state,
         message: roomMessage.parse(JSON.parse(result.message)),
         inserted: result.inserted === 1,
+        devices: result.devices,
       };
     },
   };
