@@ -36,6 +36,12 @@ const envSchema = z.object({
     .transform(Number)
     .pipe(z.number().int().min(1).max(65535))
     .default(3000),
+  ROOM_TTL_SECONDS: z
+    .string()
+    .regex(/^\d+$/)
+    .transform(Number)
+    .pipe(z.int().min(1).max(86400))
+    .default(1800),
   MONGODB_URI: z.string().min(1).refine(isMongoUri),
   REDIS_URL: z.string().min(1).refine(isRedisUrl),
 });

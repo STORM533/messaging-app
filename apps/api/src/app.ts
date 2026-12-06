@@ -6,6 +6,9 @@ import express, {
 } from "express";
 import { registerChatRoutes } from "./modules/conversations/http.js";
 import type { ChatStore } from "./modules/conversations/chat-store.js";
+import type { AppTokens } from "./modules/auth/tokens.js";
+import { registerRoomRoutes } from "./modules/rooms/http.js";
+import type { RoomStore } from "./modules/rooms/store.js";
 import { registerAuthRoutes, type AuthOptions } from "./modules/auth/http.js";
 
 interface RequestLog {
@@ -20,6 +23,7 @@ interface RequestLog {
 interface AppOptions {
   auth?: AuthOptions;
   chats?: ChatStore;
+  rooms?: { store: RoomStore; tokens: AppTokens; origin: string };
   isReady: () => Promise<boolean>;
   writeRequestLog: (record: RequestLog) => void;
 }
@@ -48,6 +52,7 @@ const handleError: ErrorRequestHandler = (
 export function createApp({
   auth,
   chats,
+  rooms,
   isReady,
   writeRequestLog,
 }: AppOptions) {
@@ -92,6 +97,7 @@ export function createApp({
     registerAuthRoutes(app, auth);
     if (chats) registerChatRoutes(app, chats, auth.tokens);
   }
+  if (rooms) registerRoomRoutes(app, rooms.store, rooms.tokens, rooms.origin);
   app.use(handleError);
   return app;
 }

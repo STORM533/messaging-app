@@ -4,7 +4,7 @@ This project is building persistent direct and group messaging and temporary
 guest rooms. The current foundation provides a React scaffold, an Express API,
 validated runtime configuration, service health checks and local Compose
 setup. The API supports Google sign-in, app sessions, and persistent
-direct and group chat. The web UI and guest rooms are upcoming.
+direct and group chat, and temporary guest rooms. The browser UI is upcoming.
 
 ## Run locally with Compose
 
@@ -53,6 +53,32 @@ History and resume include current receipt cursors, and the chat list
 reports unread counts. Chat members can query per-device online state
 with `presence:get` and send `typing:start` or `typing:stop`. An
 unresponsive device's presence expires within 30 seconds.
+
+## Temporary guest rooms
+
+Set `APP_ORIGIN` and `APP_JWT_KEY` to enable rooms without Google setup.
+See the [runtime configuration](docs/configuration.md#guest-rooms).
+
+Use `POST /rooms` to create a room and `POST /rooms/:code/join` to join
+by code. Both accept an empty request body and return a room-bound
+`guestToken`. Send that token as a bearer credential when reclaiming a
+seat. Connect to the `/room` Socket.IO namespace with the token in
+handshake auth and call `room:join` with `roomCode` to load recent history.
+
+Rooms accept up to five participants, including the host. The host can
+send `room:lock` with `locked`, `room:remove` with `guestId`,
+`room:extend` with `seconds`, or `room:end`. Each event includes
+`roomCode`. A host who explicitly leaves while others stay does not
+transfer the role. A disconnected participant can reclaim an existing
+seat for up to 30 seconds. `room:leave` releases the seat immediately.
+
+Send `message:send` with `roomCode`, `clientMsgId`, and `body`.
+Messages are limited to 2,000 UTF-8 bytes. Redis retains the most recent
+200 messages. Retrying with the same ID and body returns the original
+acknowledgement while that message is in history. Closure or expiry
+deletes the room, history, and guest identities. Guests need no account.
+The app reports closure through `room:closed`. The `typing:start` and
+`typing:stop` events notify the other room participants.
 
 ## Develop and verify
 

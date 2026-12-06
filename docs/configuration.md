@@ -25,8 +25,8 @@ node --env-file=.env --watch --import tsx apps/api/src/server.ts
 
 If a variable is present in both the process environment and the file, the
 process environment takes precedence. Invalid settings are reported by field
-name. Google sign-in is enabled when all four authentication variables are set.
-The API starts without auth routes when all four are empty.
+name. Google sign-in requires the three Google values and an app signing key.
+Rooms can run with only an app origin and signing key.
 
 ## Google sign-in
 
@@ -51,6 +51,19 @@ cookie. A browser navigation returns to the web page. The API can then
 issue an in-memory access token through a same-origin `POST /auth/refresh`.
 Access tokens last 15 minutes. Refresh families expire 30 days after
 sign-in, and any replay of a rotated refresh token revokes its family.
+
+## Guest rooms
+
+| Variable | Behavior |
+| --- | --- |
+| `APP_ORIGIN` | Exact browser origin, normally `http://localhost:8080` locally. If a Google callback is configured, the API can derive the origin from it. An explicitly supplied origin must match the callback. |
+| `APP_JWT_KEY` | Base64url-encoded 32-byte app signing key. Use the same key for all instances and store it in the private runtime environment. |
+| `ROOM_TTL_SECONDS` | Initial room lifetime, from 1 to 86,400 seconds. Defaults to 1,800. Hosts can extend a room up to 24 hours after creation. Empty rooms may close sooner. |
+
+Set the app origin and signing key together for guest-only development.
+Leave all authentication settings empty for the health-only setup.
+Guests in a room use individually signed credentials. A credential stays
+usable only while its room and seat are both active in Redis.
 
 To run the integration suites, point `TEST_AUTH_MONGODB_URI` and
 `TEST_OIDC_REDIS_URL` at disposable local services. Set
