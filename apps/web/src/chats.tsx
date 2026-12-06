@@ -1,0 +1,704 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { io, type Socket } from "socket.io-client";
+import { problem } from "./api";
+import {
+  call,
+  Composer,
+  mergeMessages,
+  Timeline,
+  useRemoteTyping,
+  type Draft,
+  type Message,
+} from "./messaging";
+import { accessToken, accountRequest, type Profile } from "./session";
+
+interface Chat {
+  id: string;
+  type: "direct" | "group";
+  name: string | null;
+  members: string[];
+  createdBy: string;
+  unreadCount: number;
+}
+interface ChatMessage extends Message {
+  chatId: string;
+  senderId: string;
+}
+interface Receipt {
+  chatId: string;
+  userId: string;
+  lastDeliveredId: string | null;
+  lastReadId: string | null;
+  updatedAt: string;
+}
+interface History {
+  messages: ChatMessage[];
+  nextCursor: string | null;
+  receipts: Receipt[];
+}
+
+function title(chat: Chat, profile: Profile) {
+  const others = chat.members.filter((member) => member !== profile.id);
+  return chat.name ?? `Chat with ${others[0]?.slice(-6) ?? "you"}`;
+}
+const validId = /^[a-f\d]{24}$/i;
+
+export function Chats({ profile }: { profile: Profile }) {
+  const [chats, setChats] = useState<Chat[]>();
+  const [selected, setSelected] = useState("");
+  const [error, setError] = useState("");
+  const [newChat, setNewChat] = useState(false);
+  const [drawer, setDrawer] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  function refresh() {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      void accountRequest<{ chats: Chat[] }>("/chats").then(
+        ({ chats: latest }) => {
+          setChats(latest);
+          setError("");
+        },
+        (error: unknown) => setError(problem(error)),
+      );
+    }, 150);
+  }
+
+  useEffect(() => {
+    refresh();
+    return () => clearTimeout(timer.current);
+  }, []);
+
+  const active = chats?.find((chat) => chat.id === selected);
+  return (
+    <section className="workspace" aria-label="Chats">
+      <aside
+        className={drawer ? "sidebar drawer-open" : "sidebar"}
+        id="conversation-list"
+      >
+        <div className="sidebar-header">
+          <h2>Conversations</h2>
+          <button
+            type="button"
+            className="quiet"
+            onClick={() => setNewChat(!newChat)}
+            aria-expanded={newChat}
+          >
+            New chat
+          </button>
+        </div>
+        {newChat && (
+          <NewChat
+            created={(chat) => {
+              setChats((previous) => [
+                chat,
+                ...(previous ?? []).filter((item) => item.id !== chat.id),
+              ]);
+              setSelected(chat.id);
+              setNewChat(false);
+              setDrawer(false);
+              refresh();
+            }}
+          />
+        )}
+        {error && (
+          <p role="alert" className="notice error">
+            {error}{" "}
+            <button type="button" className="quiet" onClick={refresh}>
+              Retry
+            </button>
+          </p>
+        )}
+        {!chats && !error && (
+          <p className="subtle" role="status">
+            Loading conversations…
+          </p>
+        )}
+        {chats?.length === 0 && <p className="subtle">No conversations yet.</p>}
+        <ul className="chat-list">
+          {chats?.map((chat) => (
+            <li key={chat.id}>
+              <button
+                type="button"
+                className={
+                  selected === chat.id ? "chat-link selected" : "chat-link"
+                }
+                aria-current={selected === chat.id ? "true" : undefined}
+                onClick={() => {
+                  setSelected(chat.id);
+                  setDrawer(false);
+                }}
+              >
+                <span>{title(chat, profile)}</span>
+                {chat.unreadCount > 0 && (
+                  <span
+                    className="unread"
+                    aria-label={`${chat.unreadCount} unread`}
+                  >
+                    {chat.unreadCount}
+                  </span>
+                )}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </aside>
+      <div className="conversation">
+        <button
+          type="button"
+          className="quiet mobile-drawer"
+          aria-controls="conversation-list"
+          aria-expanded={drawer}
+          onClick={() => setDrawer(!drawer)}
+        >
+          Conversations
+        </button>
+        {active ? (
+          <Conversation
+            key={active.id}
+            chat={active}
+            profile={profile}
+            refresh={refresh}
+          />
+        ) : (
+          <div className="empty-state">
+            <h1>Chats</h1>
+            <p>Choose a conversation or start a new one.</p>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function NewChat({ created }: { created: (chat: Chat) => void }) {
+  const [group, setGroup] = useState(false);
+  const [name, setName] = useState("");
+  const [members, setMembers] = useState("");
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (working) return;
+    const ids = [...new Set(members.trim().split(/[\s,]+/))];
+    if (
+      ids.some((id) => !validId.test(id)) ||
+      (!group && ids.length !== 1) ||
+      ids.length > 49
+    ) {
+      setError("Enter valid 24-character user IDs.");
+      return;
+    }
+    setWorking(true);
+    setError("");
+    try {
+      const chat = await accountRequest<Chat>(
+        "/chats",
+        "POST",
+        group
+          ? { type: "group", name: name.trim(), participantIds: ids }
+          : { type: "direct", participantId: ids[0] },
+      );
+      created({ ...chat, unreadCount: 0 });
+    } catch (error) {
+      setError(problem(error));
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  return (
+    <form
+      className="new-chat"
+      onSubmit={(event) => {
+        void submit(event);
+      }}
+    >
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={group}
+          onChange={(event) => setGroup(event.target.checked)}
+        />{" "}
+        Group chat
+      </label>
+      {group && (
+        <label>
+          Group name
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            maxLength={120}
+            required
+          />
+        </label>
+      )}
+      <label>
+        {group ? "User IDs, separated by commas" : "Recipient user ID"}
+        <input
+          value={members}
+          onChange={(event) => setMembers(event.target.value)}
+          required
+          autoComplete="off"
+        />
+      </label>
+      <button type="submit" className="primary" disabled={working}>
+        Create chat
+      </button>
+      {error && (
+        <p role="alert" className="notice error">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}
+
+function Conversation({
+  chat,
+  profile,
+  refresh,
+}: {
+  chat: Chat;
+  profile: Profile;
+  refresh: () => void;
+}) {
+  const socket = useRef<Socket>(null);
+  const anchor = useRef<ChatMessage | undefined>(undefined);
+  const observed = useRef<ChatMessage[]>([]);
+  const synchronize = useRef<(() => Promise<void>) | null>(null);
+  const updated = useRef(refresh);
+  updated.current = refresh;
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [receipts, setReceipts] = useState<Record<string, Receipt>>({});
+  const [older, setOlder] = useState<string | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [notice, setNotice] = useState("Connecting…");
+  const [error, setError] = useState("");
+  const [online, setOnline] = useState<Record<string, boolean>>({});
+  const { typing, showTyping } = useRemoteTyping();
+  const [showPeople, setShowPeople] = useState(false);
+  const { id: chatId } = chat;
+  const displayName = (id: string) =>
+    id === profile.id ? "You" : `Member ${id.slice(-6)}`;
+
+  function absorb(incoming: ChatMessage[], bootstrap = false) {
+    observed.current = mergeMessages(observed.current, incoming);
+    if (bootstrap && incoming.length) {
+      const newest = incoming.reduce((left, right) =>
+        left.sequence > right.sequence ? left : right,
+      );
+      if (!anchor.current || newest.sequence > anchor.current.sequence)
+        anchor.current = newest;
+    }
+    // Keep the last contiguous server cursor even when live events arrive out of order.
+    for (const message of observed.current) {
+      if (message.sequence === (anchor.current?.sequence ?? 0) + 1)
+        anchor.current = message;
+    }
+    setMessages(observed.current);
+  }
+
+  function updateReceipt(receipt: Receipt) {
+    setReceipts((previous) => {
+      const current = previous[receipt.userId];
+      return current && current.updatedAt > receipt.updatedAt
+        ? previous
+        : { ...previous, [receipt.userId]: receipt };
+    });
+  }
+
+  useEffect(() => {
+    let active = true;
+    let syncing: Promise<void> | undefined;
+    let pendingRetry: ReturnType<typeof setTimeout> | undefined;
+    let lastDelivered = "";
+    let lastRead = "";
+    const gateway = io("/chat", {
+      transports: ["websocket"],
+      autoConnect: false,
+      auth: (callback: (data: { token: string }) => void) => {
+        void accessToken().then(
+          (token) => callback({ token: token ?? "" }),
+          () => callback({ token: "" }),
+        );
+      },
+    });
+    socket.current = gateway;
+
+    function mark() {
+      const latest = anchor.current;
+      if (!latest || !gateway.connected || !active) return;
+      const visible = document.visibilityState === "visible";
+      if (visible ? lastRead === latest.id : lastDelivered === latest.id)
+        return;
+      if (visible) lastRead = latest.id;
+      lastDelivered = latest.id;
+      const operation = visible ? "message:read" : "message:delivered";
+      const payload = visible
+        ? { chatId, lastReadId: latest.id }
+        : { chatId, lastDeliveredId: latest.id };
+      void call(gateway, operation, payload).then(
+        () => {
+          if (visible) updated.current();
+        },
+        () => {
+          if (lastRead === latest.id) lastRead = "";
+          if (lastDelivered === latest.id) lastDelivered = "";
+        },
+      );
+    }
+
+    async function runSync() {
+      if (!active || !gateway.connected) return;
+      try {
+        let after = anchor.current?.id;
+        if (!after) {
+          const latest = await accountRequest<History>(
+            `/chats/${chatId}/messages`,
+          );
+          if (!active) return;
+          absorb(latest.messages, true);
+          latest.receipts.forEach(updateReceipt);
+          setOlder(latest.nextCursor);
+        } else {
+          // Follow the server cursor, keeping concurrent live messages in the same timeline.
+          for (;;) {
+            const page: History = await call<History>(
+              gateway,
+              "message:resume",
+              { chatId, after },
+            );
+            if (!active) return;
+            absorb(page.messages);
+            page.receipts.forEach(updateReceipt);
+            if (!page.nextCursor) break;
+            after = page.nextCursor;
+          }
+        }
+        if (active && gateway.connected) {
+          setConnected(true);
+          setNotice("");
+          mark();
+        }
+      } catch (error) {
+        if (active)
+          setNotice(
+            error instanceof Error
+              ? error.message
+              : "Message history is temporarily unavailable.",
+          );
+      }
+    }
+
+    function sync() {
+      return (syncing ??= runSync().finally(() => {
+        syncing = undefined;
+      }));
+    }
+
+    synchronize.current = sync;
+    gateway.on("connect", () => {
+      setError("");
+      lastDelivered = lastRead = "";
+      void sync();
+      void call<{
+        members: Array<{ userId: string; state: "online" | "offline" }>;
+      }>(gateway, "presence:get", { chatId })
+        .then(({ members }) => {
+          if (active)
+            setOnline(
+              Object.fromEntries(
+                members.map(({ userId, state }) => [
+                  userId,
+                  state === "online",
+                ]),
+              ),
+            );
+        })
+        .catch(() => {});
+    });
+    gateway.on("disconnect", (reason) => {
+      if (!active) return;
+      setConnected(false);
+      setNotice("Reconnecting…");
+      if (reason === "io server disconnect") gateway.connect();
+    });
+    gateway.on(
+      "connect_error",
+      (failure: Error & { data?: { retryAfter?: number } }) => {
+        if (!active) return;
+        if (failure.message === "unauthorized") {
+          setNotice("Your session expired. Sign in again to reconnect.");
+          return;
+        }
+        setNotice(
+          failure.data?.retryAfter
+            ? `Retrying in ${failure.data.retryAfter} seconds…`
+            : "Reconnecting…",
+        );
+        if (!gateway.active) {
+          clearTimeout(pendingRetry);
+          pendingRetry = setTimeout(
+            () => {
+              if (active) gateway.connect();
+            },
+            (failure.data?.retryAfter ?? 1) * 1000,
+          );
+        }
+      },
+    );
+    gateway.on("message:new", (message: ChatMessage) => {
+      if (!active) return;
+      if (message.chatId !== chatId) {
+        updated.current();
+        return;
+      }
+      absorb([message]);
+      if (message.sequence > (anchor.current?.sequence ?? 0)) void sync();
+      else mark();
+    });
+    gateway.on("receipt:update", (receipt: Receipt) => {
+      if (receipt.chatId === chatId) updateReceipt(receipt);
+    });
+    gateway.on(
+      "typing:update",
+      (event: { chatId: string; userId: string; state: "start" | "stop" }) => {
+        if (event.chatId === chatId && event.userId !== profile.id)
+          showTyping(event.userId, event.state);
+      },
+    );
+    gateway.on(
+      "presence:update",
+      (presence: {
+        chatId: string;
+        userId: string;
+        state: "online" | "offline";
+      }) => {
+        if (presence.chatId === chatId)
+          setOnline((previous) => ({
+            ...previous,
+            [presence.userId]: presence.state === "online",
+          }));
+      },
+    );
+    document.addEventListener("visibilitychange", mark);
+    gateway.connect();
+    return () => {
+      active = false;
+      clearTimeout(pendingRetry);
+      document.removeEventListener("visibilitychange", mark);
+      gateway.disconnect();
+      socket.current = null;
+      synchronize.current = null;
+    };
+  }, [chatId, profile.id, showTyping]);
+
+  async function loadOlder() {
+    if (!older) return;
+    try {
+      const history = await accountRequest<History>(
+        `/chats/${chatId}/messages?before=${encodeURIComponent(older)}`,
+      );
+      absorb(history.messages);
+      setOlder(history.nextCursor);
+    } catch (error) {
+      setError(problem(error));
+    }
+  }
+
+  async function send(draft: Draft) {
+    if (!socket.current || !connected)
+      throw new Error("Wait for the chat to reconnect.");
+    const { serverId } = await call<{ serverId: string }>(
+      socket.current,
+      "message:send",
+      { chatId, ...draft },
+    );
+    if (!observed.current.some(({ id }) => id === serverId))
+      await synchronize.current?.();
+  }
+
+  function receiptStatus(message: ChatMessage) {
+    const position = (id: string | null) =>
+      messages.find((item) => item.id === id)?.sequence ?? 0;
+    const peers = chat.members.filter((id) => id !== profile.id);
+    if (
+      peers.length &&
+      peers.every(
+        (id) => position(receipts[id]?.lastReadId ?? null) >= message.sequence,
+      )
+    )
+      return "Read";
+    if (
+      peers.length &&
+      peers.every(
+        (id) =>
+          position(receipts[id]?.lastDeliveredId ?? null) >= message.sequence,
+      )
+    )
+      return "Delivered";
+    return "Sent";
+  }
+
+  return (
+    <>
+      <header className="conversation-header">
+        <div>
+          <h1>{title(chat, profile)}</h1>
+          <p className="subtle">{chat.members.length} participants</p>
+        </div>
+        <button
+          type="button"
+          className="quiet"
+          aria-expanded={showPeople}
+          onClick={() => setShowPeople(!showPeople)}
+        >
+          Participants
+        </button>
+      </header>
+      {showPeople && (
+        <div className="people-panel">
+          <ul className="participants">
+            {chat.members.map((id) => (
+              <li key={id}>
+                <span>{displayName(id)}</span>
+                <span className="subtle">
+                  {online[id] ? "Online" : "Offline"}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {chat.type === "group" && chat.createdBy === profile.id && (
+            <GroupControls chat={chat} profile={profile} refresh={refresh} />
+          )}
+        </div>
+      )}
+      {notice && (
+        <p role="status" className="notice">
+          {notice}{" "}
+          {socket.current?.connected && (
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => {
+                void synchronize.current?.();
+              }}
+            >
+              Retry
+            </button>
+          )}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="notice error">
+          {error}
+        </p>
+      )}
+      {older && (
+        <button
+          type="button"
+          className="quiet older"
+          onClick={() => {
+            void loadOlder();
+          }}
+        >
+          Load earlier messages
+        </button>
+      )}
+      {!messages.length && connected && (
+        <p className="empty-state">No messages yet.</p>
+      )}
+      <Timeline
+        messages={messages}
+        own={(message) => message.senderId === profile.id}
+        author={(message) => displayName(message.senderId)}
+        status={receiptStatus}
+      />
+      {typing && (
+        <p className="subtle" role="status">
+          {displayName(typing)} is typing…
+        </p>
+      )}
+      <Composer
+        disabled={!connected}
+        send={send}
+        onTyping={(state) =>
+          socket.current?.volatile.emit("typing:" + state, { chatId })
+        }
+      />
+    </>
+  );
+}
+
+function GroupControls({
+  chat,
+  profile,
+  refresh,
+}: {
+  chat: Chat;
+  profile: Profile;
+  refresh: () => void;
+}) {
+  const [userId, setUserId] = useState("");
+  const [error, setError] = useState("");
+
+  async function change(method: string, id: string) {
+    setError("");
+    try {
+      await accountRequest(
+        method === "POST"
+          ? `/chats/${chat.id}/members`
+          : `/chats/${chat.id}/members/${encodeURIComponent(id)}`,
+        method,
+        method === "POST" ? { userId: id } : undefined,
+      );
+      setUserId("");
+      refresh();
+    } catch (error) {
+      setError(problem(error));
+    }
+  }
+
+  return (
+    <div className="group-controls">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void change("POST", userId);
+        }}
+      >
+        <label>
+          Add a member by user ID
+          <input
+            value={userId}
+            onChange={(event) => setUserId(event.target.value)}
+          />
+        </label>
+        <button type="submit" disabled={!validId.test(userId)}>
+          Add member
+        </button>
+      </form>
+      {chat.members
+        .filter((id) => id !== profile.id)
+        .map((id) => (
+          <button
+            key={id}
+            type="button"
+            className="quiet"
+            onClick={() => {
+              void change("DELETE", id);
+            }}
+          >
+            Remove member {id.slice(-6)}
+          </button>
+        ))}
+      {error && (
+        <p role="alert" className="notice error">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}

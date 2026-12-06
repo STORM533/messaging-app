@@ -1,16 +1,22 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { expect, it } from "vitest";
 import { App } from "../../App";
 
-describe("App", () => {
-  it("renders the workspace scaffold heading", () => {
-    render(<App />);
-
-    expect(
-      screen.getByRole("heading", {
-        name: "Workspace scaffold ready",
-        level: 1,
-      }),
-    ).toBeInTheDocument();
-  });
+it("keeps guest rooms accessible from the signed-out chat screen", async () => {
+  render(<App />);
+  expect(
+    screen.getByRole("heading", { name: "Chats", level: 1 }),
+  ).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Guest rooms" }));
+  expect(
+    screen.getByRole("heading", { name: "Guest rooms", level: 1 }),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Create room" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Join room" })).toBeDisabled();
+  await userEvent.type(
+    screen.getByRole("textbox", { name: "Room code" }),
+    "abcd2345",
+  );
+  expect(screen.getByRole("button", { name: "Join room" })).toBeEnabled();
 });
