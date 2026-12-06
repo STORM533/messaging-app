@@ -73,11 +73,27 @@ test("signs in through the OIDC callback and delivers a persistent chat message"
       bob.getByRole("log", { name: "Messages" }).getByText(message),
     ).toBeVisible();
 
+    await bob.setViewportSize({ width: 390, height: 844 });
     await bob.reload();
+    const drawer = bob.getByRole("button", {
+      name: "Conversations",
+      exact: true,
+    });
+    await drawer.focus();
+    await drawer.press("Enter");
+    const drawerHeading = bob.getByRole("heading", { name: "Conversations" });
+    await expect(drawerHeading).toBeFocused();
+    await bob.keyboard.press("Escape");
+    await expect(drawer).toBeFocused();
+    await expect(drawer).toHaveAttribute("aria-expanded", "false");
+    await drawer.press("Enter");
     await bob.getByRole("button", { name: /^Chat with [a-f0-9]{6}/ }).click();
     await expect(
       bob.getByRole("log", { name: "Messages" }).getByText(message),
     ).toHaveCount(1);
+    await expect(
+      bob.getByRole("textbox", { name: "Message" }),
+    ).toBeInViewport();
   } finally {
     await peer.close();
   }
@@ -110,6 +126,9 @@ test("creates, joins, messages and expires a temporary guest room", async ({
     await expect(
       guest.getByRole("heading", { name: "Room " + code }),
     ).toBeVisible();
+    await expect(
+      guest.getByRole("textbox", { name: "Message" }),
+    ).toBeInViewport();
 
     const message = "A temporary browser message";
     await send(page, message);
