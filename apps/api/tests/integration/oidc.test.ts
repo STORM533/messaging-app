@@ -393,6 +393,15 @@ it.runIf(Boolean(redisUrl && mongoUrl))(
         new Date(Date.now() + 60000),
       );
       try {
+        await expect(guests.read(guest.token, guest.roomCode)).resolves.toEqual(
+          {
+            guestId: guest.guestId,
+            roomCode: guest.roomCode,
+          },
+        );
+        await expect(
+          guests.read(guest.token, "ABCDEFG3"),
+        ).resolves.toBeUndefined();
         await client
           .get("/me")
           .set("Authorization", "Bearer " + guest.token)
@@ -401,6 +410,9 @@ it.runIf(Boolean(redisUrl && mongoUrl))(
       } finally {
         await guests.revoke(guest);
       }
+      await expect(
+        guests.read(guest.token, guest.roomCode),
+      ).resolves.toBeUndefined();
     } finally {
       await mongo.dropDatabase();
       await mongo.destroy();

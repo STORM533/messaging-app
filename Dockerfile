@@ -22,7 +22,8 @@ RUN npm run build
 FROM workspace AS production-dependencies
 RUN npm ci --omit=dev --ignore-scripts --workspace @messaging-app/api --workspace @messaging-app/shared-types
 
-FROM node-base AS api
+FROM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS api
+RUN apk upgrade --no-cache && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=production-dependencies /app/node_modules ./node_modules
@@ -35,6 +36,7 @@ EXPOSE 3000
 CMD ["node", "apps/api/dist/server.js"]
 
 FROM nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3 AS nginx
+RUN apk upgrade --no-cache
 COPY infra/nginx/nginx.conf /etc/nginx/nginx.conf
 COPY --from=build /app/apps/web/dist /usr/share/nginx/html
 USER nginx

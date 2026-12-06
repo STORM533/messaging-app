@@ -1,10 +1,9 @@
 # Messaging App
 
-This project is building persistent direct and group messaging and temporary
-guest rooms. The current foundation provides a React scaffold, an Express API,
-validated runtime configuration, service health checks and local Compose
-setup. The API supports Google sign-in, app sessions, and persistent
-direct and group chat, and temporary guest rooms. The browser UI is upcoming.
+Messaging App supports persistent direct and group chats and temporary
+guest rooms. Use the React interface for Google sign-in, account chats,
+or an account-free room. MongoDB stores persistent chat. Redis coordinates
+live delivery, rate limits, and expiring guest rooms.
 
 ## Run locally with Compose
 
@@ -15,7 +14,7 @@ docker compose up --build -d
 curl -fsS http://127.0.0.1:8080/health
 ```
 
-Open [http://127.0.0.1:8080](http://127.0.0.1:8080) for the web scaffold.
+Open [http://localhost:8080](http://localhost:8080) in a browser.
 Only Nginx publishes a host port. It routes requests and WebSocket upgrades to
 three API replicas. Set `MESSAGING_PORT` before startup to use a different
 loopback port. MongoDB and Redis stay on the private data network. Check
@@ -30,6 +29,12 @@ Redis, and active adapter connections when WebSockets are enabled. Use
 `docker compose down` to stop the stack
 and keep its MongoDB volume. To enable local sign-in, follow the
 [Google configuration instructions](docs/configuration.md#google-sign-in).
+
+Use **Chats** to sign in, copy your user ID, and open a direct or group
+conversation using participants' user IDs. Use **Guest rooms** to create
+a temporary room or join with an eight-character code. Configure
+`APP_ORIGIN` and `APP_JWT_KEY` for guest-only use. The host can copy a
+shareable room link from the open room.
 
 ## Persistent chat
 
@@ -108,3 +113,19 @@ and supply the [API environment](docs/configuration.md) before running
 Run `npm run test:watch --workspace @messaging-app/api` and
 `npm run test:watch --workspace @messaging-app/web` in separate terminals
 to watch both suites. `npm run test:coverage` generates coverage reports.
+CI requires at least 80% line coverage in core auth, validation, message,
+room, and limiter code. It runs the API suite with MongoDB and Redis.
+
+To run the two browser tests, install Chromium, build the app, and point
+the test command at a disposable MongoDB replica set and Redis:
+
+```sh
+npm exec -- playwright install chromium
+npm run build
+TEST_CHAT_MONGODB_URI='mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true' \
+TEST_OIDC_REDIS_URL=redis://127.0.0.1:6379 npm run test:e2e
+```
+
+Playwright starts a test server on loopback port 18085. Set
+`PLAYWRIGHT_PORT` to select a different port. The browser tests use a
+simulated Google issuer and create their own signing keys.
