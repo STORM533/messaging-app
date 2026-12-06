@@ -2,6 +2,10 @@ import type { Express, RequestHandler, Response } from "express";
 import type { Connection } from "mongoose";
 import type { Configuration } from "openid-client";
 import type { RedisClientType } from "redis";
+import {
+  replyToLimit,
+  type RateLimits,
+} from "../../infrastructure/rate-limits.js";
 import { authCookieOptions, readCookie } from "./cookies.js";
 import { registerOidcRoutes } from "./oidc.js";
 import { createSessions } from "./sessions.js";
@@ -35,7 +39,11 @@ function unauthorized(response: Response) {
   response.status(401).json({ status: "unauthorized" });
 }
 
-export function registerAuthRoutes(app: Express, options: AuthOptions) {
+export function registerAuthRoutes(
+  app: Express,
+  options: AuthOptions,
+  limits?: RateLimits,
+) {
   const trustedOrigin = options.callback.origin;
   const tokens = options.tokens;
   const sessions = createSessions(options.mongo, tokens);
@@ -99,6 +107,11 @@ export function registerAuthRoutes(app: Express, options: AuthOptions) {
         unauthorized(response);
         return;
       }
+      const rejection = await limits?.check(["user", user.userId]);
+      if (rejection) {
+        replyToLimit(response, rejection);
+        return;
+      }
       await sessions.logout(user.userId, user.familyId);
       response.clearCookie(refreshCookie, {
         ...authCookieOptions,
@@ -110,7 +123,16 @@ export function registerAuthRoutes(app: Express, options: AuthOptions) {
 
   app.get("/me", noStore, async (request, response) => {
     const user = await readUserBearer(tokens, request.get("Authorization"));
-    const profile = user ? await users.findById(user.userId) : null;
+    if (!user) {
+      unauthorized(response);
+      return;
+    }
+    const rejection = await limits?.check(["user", user.userId]);
+    if (rejection) {
+      replyToLimit(response, rejection);
+      return;
+    }
+    const profile = await users.findById(user.userId);
     if (!profile) {
       unauthorized(response);
       return;

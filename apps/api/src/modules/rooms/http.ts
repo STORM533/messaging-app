@@ -1,5 +1,9 @@
 import type { Express, RequestHandler } from "express";
 import { z } from "zod";
+import {
+  replyToLimit,
+  type RateLimits,
+} from "../../infrastructure/rate-limits.js";
 import type { AppTokens } from "../auth/tokens.js";
 import { RoomError, roomCode, type RoomStore } from "./store.js";
 
@@ -20,6 +24,7 @@ export function registerRoomRoutes(
   rooms: RoomStore,
   tokens: AppTokens,
   trustedOrigin: string,
+  limits?: RateLimits,
 ) {
   function route(create: boolean): RequestHandler {
     return async (request, response) => {
@@ -41,16 +46,25 @@ export function registerRoomRoutes(
       const authorization = request.get("Authorization");
       const token = authorization?.match(/^Bearer (\S+)$/i)?.[1];
       const guest = token ? await tokens.readGuest(token) : undefined;
-      if (
-        authorization &&
-        !guest &&
-        !(token && (await tokens.readAccess(token)))
-      ) {
+      const user = token && !guest ? await tokens.readAccess(token) : undefined;
+      if (authorization && !guest && !user) {
         response.status(401).json({ status: "unauthorized" });
         return;
       }
       if (!create && guest && guest.roomCode !== code.data) {
         response.status(401).json({ status: "unauthorized" });
+        return;
+      }
+      const identityLimit = guest
+        ? await limits?.check(["guest", guest.guestId])
+        : user && (await limits?.check(["user", user.userId]));
+      const rejection =
+        identityLimit ??
+        (!create &&
+          code.success &&
+          (await limits?.check(["room-code", code.data])));
+      if (rejection) {
+        replyToLimit(response, rejection);
         return;
       }
 

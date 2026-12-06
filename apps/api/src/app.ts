@@ -4,6 +4,7 @@ import express, {
   type ErrorRequestHandler,
   type RequestHandler,
 } from "express";
+import { replyToLimit, type RateLimits } from "./infrastructure/rate-limits.js";
 import { registerChatRoutes } from "./modules/conversations/http.js";
 import type { ChatStore } from "./modules/conversations/chat-store.js";
 import type { AppTokens } from "./modules/auth/tokens.js";
@@ -25,6 +26,7 @@ interface AppOptions {
   chats?: ChatStore;
   rooms?: { store: RoomStore; tokens: AppTokens; origin: string };
   isDraining?: () => boolean;
+  limits?: RateLimits;
   isReady: () => Promise<boolean>;
   writeRequestLog: (record: RequestLog) => void;
 }
@@ -55,6 +57,7 @@ export function createApp({
   chats,
   rooms,
   isDraining,
+  limits,
   isReady,
   writeRequestLog,
 }: AppOptions) {
@@ -101,13 +104,26 @@ export function createApp({
     }
     next();
   });
+  if (limits) {
+    app.use(
+      ["/auth", "/me", "/chats", "/rooms"],
+      async (request, response, next) => {
+        const rejection = await limits.check(
+          limits.ip(request.socket.remoteAddress, request.get("X-Real-IP")),
+        );
+        if (rejection) replyToLimit(response, rejection);
+        else next();
+      },
+    );
+  }
   app.use(express.json({ inflate: false }));
 
   if (auth) {
-    registerAuthRoutes(app, auth);
-    if (chats) registerChatRoutes(app, chats, auth.tokens);
+    registerAuthRoutes(app, auth, limits);
+    if (chats) registerChatRoutes(app, chats, auth.tokens, limits);
   }
-  if (rooms) registerRoomRoutes(app, rooms.store, rooms.tokens, rooms.origin);
+  if (rooms)
+    registerRoomRoutes(app, rooms.store, rooms.tokens, rooms.origin, limits);
   app.use(handleError);
   return app;
 }

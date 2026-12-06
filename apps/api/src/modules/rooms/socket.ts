@@ -2,6 +2,10 @@ import { decodeJwt } from "jose";
 import type { Namespace, Server } from "socket.io";
 import { z } from "zod";
 import type { Drain } from "../../infrastructure/drain.js";
+import {
+  limitConnectError,
+  type RateLimits,
+} from "../../infrastructure/rate-limits.js";
 import type { AppTokens, GuestIdentity } from "../auth/tokens.js";
 import { clientMessageId, messageBody } from "../messages/message-input.js";
 import {
@@ -20,7 +24,12 @@ const sendInput = roomInput.extend({
 const lockInput = roomInput.extend({ locked: z.boolean() });
 const removeInput = roomInput.extend({ guestId: z.uuidv4() });
 const extendInput = roomInput.extend({ seconds: z.int().min(1).max(86400) });
-type Failure = { ok: false; code: string; message: string };
+type Failure = {
+  ok: false;
+  code: string;
+  message: string;
+  retryAfter?: number;
+};
 type Listener = (input: unknown, reply?: (value: object) => void) => void;
 type RoomMessage = Awaited<ReturnType<RoomStore["send"]>>["message"];
 type RoomView = Awaited<ReturnType<RoomStore["survey"]>>;
@@ -66,6 +75,7 @@ export function attachRoomSocket(
   rooms: RoomStore,
   tokens: AppTokens,
   drain?: Drain,
+  limits?: RateLimits,
 ) {
   // The room and persistent chat namespaces share one Engine.IO transport.
   const namespace = io.of("/room") as unknown as Namespace<
@@ -114,6 +124,15 @@ export function attachRoomSocket(
     const finish = drain?.enter();
     try {
       if (drain && !finish) throw new Error("unavailable");
+      const host = limits?.ip(
+        socket.handshake.address,
+        socket.handshake.headers["x-real-ip"],
+      );
+      const ipLimit = host && (await limits?.check(host));
+      if (ipLimit) {
+        next(limitConnectError(ipLimit));
+        return;
+      }
       const input = handshake.safeParse(socket.handshake.auth);
       const guest = input.success
         ? await tokens.readGuest(input.data.token)
@@ -122,6 +141,11 @@ export function attachRoomSocket(
         guest && input.success ? decodeJwt(input.data.token).exp : undefined;
       if (!guest || typeof expires !== "number") {
         next(new Error("unauthorized"));
+        return;
+      }
+      const identityLimit = await limits?.check(["guest", guest.guestId]);
+      if (identityLimit) {
+        next(limitConnectError(identityLimit));
         return;
       }
       await serial(guest.roomCode, () => rooms.attach(guest, socket.id));
@@ -138,6 +162,10 @@ export function attachRoomSocket(
     const { guest, expiresAt } = socket.data;
     const code = guest.roomCode;
     const device = socket.id;
+    const host = limits?.ip(
+      socket.handshake.address,
+      socket.handshake.headers["x-real-ip"],
+    );
     void serial(code, async () => {
       await socket.join([scope(code), memberScope(code, guest.guestId)]);
       const view = await rooms.survey(code, guest, device);
@@ -178,6 +206,23 @@ export function attachRoomSocket(
         const finish = drain?.enter();
         try {
           if (drain && !finish) throw new Error("unavailable");
+          const rejection =
+            host &&
+            (await limits?.check(
+              host,
+              ["guest", guest.guestId],
+              ["socket", device],
+            ));
+          if (rejection) {
+            const failure = {
+              ok: false,
+              ...rejection,
+              message: "Room request could not be completed",
+            } as const;
+            if (typeof reply === "function") reply(failure);
+            else socket.emit("error", failure);
+            return;
+          }
           if (
             Date.now() >= expiresAt ||
             (parsed.success && parsed.data.roomCode !== code)

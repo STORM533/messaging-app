@@ -8,7 +8,7 @@ export function startDatastores(mongoUri: string, redisUrl: string) {
   const redis = createClient({
     url: redisUrl,
     disableOfflineQueue: true,
-    commandsQueueMaxLength: 4,
+    commandsQueueMaxLength: 128,
     pingInterval: 5000,
     socket: {
       connectTimeout: 1000,

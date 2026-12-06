@@ -2,6 +2,10 @@ import type { Namespace, Server } from "socket.io";
 import type { RedisClientType } from "redis";
 import { z } from "zod";
 import type { Drain } from "../../infrastructure/drain.js";
+import {
+  limitConnectError,
+  type RateLimits,
+} from "../../infrastructure/rate-limits.js";
 import type { AppTokens } from "../auth/tokens.js";
 import { objectId, sendMessageInput } from "../messages/message-input.js";
 import type { ReceiptState } from "../messages/receipts.js";
@@ -31,6 +35,7 @@ interface SocketData {
 interface Failure {
   ok: false;
   code: string;
+  retryAfter?: number;
 }
 
 type PayloadListener<T> = (
@@ -92,6 +97,7 @@ export function attachChatSocket(
   tokens: AppTokens,
   redis: Pick<RedisClientType, "eval">,
   drain?: Drain,
+  limits?: RateLimits,
 ) {
   const presence = createPresence(redis);
   // Each namespace defines its own event contract on the shared transport.
@@ -107,12 +113,26 @@ export function attachChatSocket(
         next(new Error("unavailable"));
         return;
       }
+      const host = limits?.ip(
+        socket.handshake.address,
+        socket.handshake.headers["x-real-ip"],
+      );
+      const ipLimit = host && (await limits?.check(host));
+      if (ipLimit) {
+        next(limitConnectError(ipLimit));
+        return;
+      }
       const input = handshake.safeParse(socket.handshake.auth);
       const user = input.success
         ? await tokens.readAccess(input.data.token)
         : undefined;
       if (!user) {
         next(new Error("unauthorized"));
+        return;
+      }
+      const identityLimit = await limits?.check(["user", user.userId]);
+      if (identityLimit) {
+        next(limitConnectError(identityLimit));
         return;
       }
       socket.data = { userId: user.userId, expiresAt: user.expiresAt };
@@ -124,6 +144,10 @@ export function attachChatSocket(
 
   namespace.on("connection", (socket) => {
     const { userId, expiresAt } = socket.data;
+    const host = limits?.ip(
+      socket.handshake.address,
+      socket.handshake.headers["x-real-ip"],
+    );
     const expiry = setTimeout(
       () => socket.disconnect(),
       Math.max(0, expiresAt - Date.now()),
@@ -190,6 +214,21 @@ export function attachChatSocket(
           return;
         }
         try {
+          const rejection =
+            host &&
+            (await limits?.check(
+              host,
+              ["user", userId],
+              ["socket", socket.id],
+            ));
+          if (rejection) {
+            report(reply, { ok: false, ...rejection });
+            return;
+          }
+          if (!socket.connected || Date.now() >= expiresAt) {
+            report(reply, { ok: false, code: "unauthorized" });
+            return;
+          }
           await listener(payload, reply);
         } finally {
           finish?.();

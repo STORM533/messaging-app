@@ -65,6 +65,26 @@ Leave all authentication settings empty for the health-only setup.
 Guests in a room use individually signed credentials. A credential stays
 usable only while its room and seat are both active in Redis.
 
+## Shared rate limits
+
+The app checks Redis before admitting protected REST requests and Socket.IO
+events. An exhausted REST budget returns HTTP 429 and a `Retry-After` header.
+A socket rejection reports `code: "rate_limited"` and `retryAfter` in seconds.
+A Redis limiter failure returns `unavailable` and prevents the operation.
+
+| Variable | Default and scope |
+| --- | --- |
+| `RATE_LIMIT_WINDOW_SECONDS` | `60` seconds per window. |
+| `RATE_LIMIT_BLOCK_SECONDS` | `90` seconds of blocking on budget exhaustion. |
+| `RATE_LIMIT_IP_POINTS` | `480` REST requests, namespace handshakes and events per client IP. |
+| `RATE_LIMIT_USER_POINTS` | `180` authenticated requests, handshakes and events per account. |
+| `RATE_LIMIT_SOCKET_POINTS` | `120` events per connected namespace socket. |
+| `RATE_LIMIT_GUEST_POINTS` | `120` authenticated guest requests, handshakes and events per seat. |
+| `RATE_LIMIT_ROOM_CODE_POINTS` | `40` join attempts per validly formatted room code. |
+| `TRUST_PROXY_IP` | `false` for direct API traffic. Compose enables this setting for private API replicas behind Nginx, which overwrites `X-Real-IP`. |
+
+Health and readiness probes do not consume rate-limit points.
+
 To run the integration suites, point `TEST_AUTH_MONGODB_URI` and
 `TEST_OIDC_REDIS_URL` at disposable local services. Set
 `TEST_CHAT_MONGODB_URI` to a disposable MongoDB replica set, then run

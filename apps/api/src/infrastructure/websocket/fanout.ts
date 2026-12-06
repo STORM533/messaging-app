@@ -86,10 +86,11 @@ export function createRealtimeFanout(redis: RedisClientType) {
         void client.connect().catch(reconnectClients);
       }
     },
-    close() {
+    async close() {
       closed = true;
-      for (const client of [publisher, subscriber])
-        if (client.isOpen) client.destroy();
+      if (subscriber.isOpen) subscriber.destroy();
+      if (publisher.isReady) await publisher.close();
+      else if (publisher.isOpen) publisher.destroy();
     },
   };
 }

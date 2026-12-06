@@ -8,6 +8,8 @@ import request from "supertest";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createApp } from "../../src/app.js";
+import { loadEnv } from "../../src/config/env.js";
+import { createRateLimits } from "../../src/infrastructure/rate-limits.js";
 import { createRealtimeFanout } from "../../src/infrastructure/websocket/fanout.js";
 import { createRealtimeServer } from "../../src/infrastructure/websocket/server.js";
 import { createAppTokens } from "../../src/modules/auth/tokens.js";
@@ -41,19 +43,27 @@ async function fixture(lifetime: number, reservation = 30_000, replicas = 1) {
   const tokens = createAppTokens(origin, signingKey);
   const rooms = createRoomStore(redis, tokens, lifetime, reservation);
   const chats = createChatStore(mongo);
+  const env = loadEnv({
+    MONGODB_URI: mongoUrl,
+    REDIS_URL: redisUrl,
+    RATE_LIMIT_ROOM_CODE_POINTS: "8",
+    RATE_LIMIT_SOCKET_POINTS: "8",
+  });
   const nodes = await Promise.all(
     Array.from({ length: replicas }, async () => {
       const fanout = replicas === 1 ? undefined : createRealtimeFanout(redis);
+      const limits = createRateLimits(redis, env);
       const server = createServer(
         createApp({
           rooms: { store: rooms, tokens, origin },
+          limits,
           isReady: async () => fanout?.isReady() ?? true,
           writeRequestLog: () => {},
         }),
       );
       const gateway = createRealtimeServer(server, origin, fanout?.isReady);
-      attachChatSocket(gateway, chats, tokens, redis);
-      attachRoomSocket(gateway, rooms, tokens);
+      attachChatSocket(gateway, chats, tokens, redis, undefined, limits);
+      attachRoomSocket(gateway, rooms, tokens, undefined, limits);
       fanout?.attach(gateway);
       await new Promise<void>((resolve) =>
         server.listen(0, "127.0.0.1", resolve),
@@ -138,13 +148,14 @@ async function fixture(lifetime: number, reservation = 30_000, replicas = 1) {
       roomCodes.push(result.roomCode);
       return result;
     },
-    join: (code: string) => client.post(`/rooms/${code}/join`),
+    join: (code: string, replica = 0) =>
+      request(nodes[replica]!.server).post(`/rooms/${code}/join`),
     async clean() {
       sockets.forEach((socket) => socket.disconnect());
       await Promise.all(
         nodes.map(async ({ gateway, fanout }) => {
           await gateway.close();
-          fanout?.close();
+          await fanout?.close();
         }),
       );
       if (redis.isOpen) {
@@ -311,6 +322,12 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
           .emitWithAck("room:lock", { roomCode, locked: true }),
       ).resolves.toMatchObject({ ok: true, state: { locked: true } });
       await f.join(roomCode).expect(423);
+      const blocked = await f
+        .join(roomCode, 1)
+        .set("X-Real-IP", "192.0.2.2")
+        .expect(429);
+      expect(Number(blocked.headers["retry-after"])).toBeGreaterThan(0);
+      await f.join(roomCode, 2).expect(429);
 
       const before = await f.rooms.inspect(roomCode);
       await expect(
@@ -332,6 +349,23 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
         .join(other.roomCode)
         .set("Authorization", "Bearer " + host.guestToken)
         .expect(401);
+      const limitedSocket = await f.connect(other.guestToken);
+      for (let action = 0; action < 8; action++) {
+        await expect(
+          limitedSocket.timeout(1500).emitWithAck("room:join", {
+            roomCode: other.roomCode,
+          }),
+        ).resolves.toMatchObject({ ok: true });
+      }
+      await expect(
+        limitedSocket.timeout(1500).emitWithAck("room:join", {
+          roomCode: other.roomCode,
+        }),
+      ).resolves.toMatchObject({
+        ok: false,
+        code: "rate_limited",
+        retryAfter: expect.any(Number),
+      });
       await f.expectNoRoomData();
     } finally {
       await f.clean();

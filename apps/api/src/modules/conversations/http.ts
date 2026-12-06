@@ -1,5 +1,9 @@
 import type { Express, RequestHandler } from "express";
 import { z } from "zod";
+import {
+  replyToLimit,
+  type RateLimits,
+} from "../../infrastructure/rate-limits.js";
 import { readUserBearer, type AppTokens } from "../auth/tokens.js";
 import { objectId } from "../messages/message-input.js";
 import {
@@ -44,6 +48,7 @@ export function registerChatRoutes(
   app: Express,
   chats: ChatStore,
   tokens: AppTokens,
+  limits?: RateLimits,
 ) {
   function withUser(
     handler: (
@@ -60,6 +65,11 @@ export function registerChatRoutes(
       );
       if (!principal) {
         response.status(401).json({ status: "unauthorized" });
+        return;
+      }
+      const rejection = await limits?.check(["user", principal.userId]);
+      if (rejection) {
+        replyToLimit(response, rejection);
         return;
       }
       try {

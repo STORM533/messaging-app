@@ -4,6 +4,7 @@ import { loadAuthEnv } from "./config/auth-env.js";
 import { loadEnv } from "./config/env.js";
 import { startDatastores } from "./infrastructure/datastores.js";
 import { createDrain } from "./infrastructure/drain.js";
+import { createRateLimits } from "./infrastructure/rate-limits.js";
 import { createRealtimeFanout } from "./infrastructure/websocket/fanout.js";
 import { createRealtimeServer } from "./infrastructure/websocket/server.js";
 import { googleConfiguration } from "./modules/auth/oidc.js";
@@ -13,12 +14,8 @@ import { attachChatSocket } from "./modules/conversations/socket.js";
 import { createRoomStore } from "./modules/rooms/store.js";
 import { attachRoomSocket } from "./modules/rooms/socket.js";
 
-const {
-  PORT: port,
-  MONGODB_URI,
-  REDIS_URL,
-  ROOM_TTL_SECONDS,
-} = loadEnv(process.env);
+const env = loadEnv(process.env);
+const { PORT: port, MONGODB_URI, REDIS_URL, ROOM_TTL_SECONDS } = env;
 const auth = loadAuthEnv(process.env);
 const {
   isReady,
@@ -27,6 +24,7 @@ const {
   close: closeDatastores,
 } = startDatastores(MONGODB_URI, REDIS_URL);
 const drain = createDrain();
+const limits = createRateLimits(redis, env);
 const tokens = auth ? createAppTokens(auth.origin, auth.signingKey) : undefined;
 const chats = auth?.google ? createChatStore(mongo) : undefined;
 const rooms = tokens
@@ -37,6 +35,7 @@ const fanout = auth ? createRealtimeFanout(redis) : undefined;
 const app = createApp({
   isReady: async () => (!fanout || fanout.isReady()) && (await isReady()),
   isDraining: drain.isDraining,
+  limits,
   ...(auth?.google &&
     tokens &&
     chats && {
@@ -67,8 +66,8 @@ const io =
       )
     : undefined;
 if (io && tokens && rooms && fanout) {
-  if (chats) attachChatSocket(io, chats, tokens, redis, drain);
-  attachRoomSocket(io, rooms, tokens, drain);
+  if (chats) attachChatSocket(io, chats, tokens, redis, drain, limits);
+  attachRoomSocket(io, rooms, tokens, drain, limits);
   fanout.attach(io);
 }
 
@@ -87,7 +86,7 @@ function stop(signal: NodeJS.Signals) {
     await idle;
     if (io) await io.close();
     else await new Promise<void>((resolve) => server.close(() => resolve()));
-    fanout?.close();
+    await fanout?.close();
     await closeDatastores();
     clearTimeout(timer);
     console.log(JSON.stringify({ event: "api_drained", signal }));
