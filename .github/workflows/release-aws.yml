@@ -116,6 +116,7 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
           role-to-assume: ${{ vars.RELEASE_ROLE_ARN }}
           allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          mask-aws-account-id: true
           role-session-name: release-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Push scanned images to immutable ECR repositories and verify keyless signatures
         id: images
@@ -147,7 +148,7 @@ jobs:
             "$RUNNER_TEMP/cosign" verify --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/release-aws.yml@refs/heads/main" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-github-workflow-sha "$GITHUB_SHA" "$ref"
             printf '%s=%s\n' "$target" "$digest" >> "$GITHUB_OUTPUT"
-            printf '\n- `%s:%s` → `%s` passed Trivy HIGH/CRITICAL and signature verification.\n' "$image" "$tag" "$digest" >> "$GITHUB_STEP_SUMMARY"
+            printf '\n- `%s:%s` → `%s` passed Trivy HIGH/CRITICAL and signature verification.\n' "$repository" "$tag" "$digest" >> "$GITHUB_STEP_SUMMARY"
           done
 
   operate:
