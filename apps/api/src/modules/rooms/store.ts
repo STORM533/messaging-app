@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import type { RedisClientType } from "redis";
 import { z } from "zod";
 import {
@@ -50,11 +50,9 @@ export class RoomError extends Error {
 }
 
 function newCode() {
-  let value = randomBytes(5).readUIntBE(0, 5);
   let code = "";
   for (let index = 0; index < 8; index++) {
-    code += alphabet.charAt(value % 32);
-    value = Math.floor(value / 32);
+    code += alphabet.charAt(randomInt(alphabet.length));
   }
   return code;
 }

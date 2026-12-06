@@ -91,7 +91,9 @@ if (io && tokens && rooms && fanout) {
 }
 
 server.listen(port, () => {
-  console.log(JSON.stringify({ event: "api_listening", port }));
+  const address = server.address();
+  if (address && typeof address !== "string")
+    console.log(JSON.stringify({ event: "api_listening", port: address.port }));
 });
 
 function stop(signal: NodeJS.Signals) {

@@ -5,7 +5,7 @@ import express, {
   type RequestHandler,
 } from "express";
 import type { Metrics } from "./infrastructure/metrics.js";
-import { replyToLimit, type RateLimits } from "./infrastructure/rate-limits.js";
+import type { RateLimits } from "./infrastructure/rate-limits.js";
 import { registerChatRoutes } from "./modules/conversations/http.js";
 import type { ChatStore } from "./modules/conversations/chat-store.js";
 import type { AppTokens } from "./modules/auth/tokens.js";
@@ -122,18 +122,8 @@ export function createApp({
     }
     next();
   });
-  if (limits) {
-    app.use(
-      ["/auth", "/me", "/chats", "/rooms"],
-      async (request, response, next) => {
-        const rejection = await limits.check(
-          limits.ip(request.socket.remoteAddress, request.get("X-Real-IP")),
-        );
-        if (rejection) replyToLimit(response, rejection);
-        else next();
-      },
-    );
-  }
+  if (limits)
+    app.use(["/auth", "/me", "/chats", "/rooms"], limits.limitHttpByIp);
   app.use(express.json({ inflate: false }));
 
   if (auth) {
