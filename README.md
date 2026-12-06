@@ -113,6 +113,8 @@ and supply the [API environment](docs/configuration.md) before running
 Run `npm run test:watch --workspace @messaging-app/api` and
 `npm run test:watch --workspace @messaging-app/web` in separate terminals
 to watch both suites. `npm run test:coverage` generates coverage reports.
+CI requires at least 80% line coverage in core auth, validation, message,
+room, and limiter code. It runs the API suite with MongoDB and Redis.
 
 To run the two browser tests, install Chromium, build the app, and point
 the test command at a disposable MongoDB replica set and Redis:
