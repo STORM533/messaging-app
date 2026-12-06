@@ -175,7 +175,8 @@ export function attachChatSocket(
     socket.once("disconnect", () => {
       clearTimeout(expiry);
       socket.conn.off("packet", onPacket);
-      void updatePresence("leave").catch(() => {});
+      const cleanup = updatePresence("leave").catch(() => {});
+      drain?.trackCleanup(cleanup);
     });
     socket.use((_event, next) => {
       if (Date.now() >= expiresAt) {

@@ -61,6 +61,7 @@ export function registerRoomRoutes(
       const rejection =
         identityLimit ??
         (!create &&
+          !guest &&
           code.success &&
           (await limits?.check(["room-code", code.data])));
       if (rejection) {

@@ -2,6 +2,7 @@ export function createDrain() {
   let draining = false;
   let active = 0;
   let settled: (() => void) | undefined;
+  const cleanups = new Set<Promise<unknown>>();
 
   return {
     isDraining: () => draining,
@@ -19,6 +20,16 @@ export function createDrain() {
       return new Promise<void>((resolve) => {
         settled = resolve;
       });
+    },
+    trackCleanup(cleanup: Promise<unknown>) {
+      cleanups.add(cleanup);
+      void cleanup.then(
+        () => cleanups.delete(cleanup),
+        () => cleanups.delete(cleanup),
+      );
+    },
+    async waitForCleanup() {
+      await Promise.allSettled(cleanups);
     },
   };
 }

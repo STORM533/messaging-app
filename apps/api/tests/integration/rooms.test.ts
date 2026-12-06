@@ -40,13 +40,14 @@ async function fixture(lifetime: number, reservation = 30_000, replicas = 1) {
     .asPromise();
   const redis = createClient({ url: redisUrl });
   await redis.connect();
+  const duplicates = vi.spyOn(redis, "duplicate");
   const tokens = createAppTokens(origin, signingKey);
   const rooms = createRoomStore(redis, tokens, lifetime, reservation);
   const chats = createChatStore(mongo);
   const env = loadEnv({
     MONGODB_URI: mongoUrl,
     REDIS_URL: redisUrl,
-    RATE_LIMIT_ROOM_CODE_POINTS: "8",
+    RATE_LIMIT_ROOM_CODE_POINTS: "7",
     RATE_LIMIT_SOCKET_POINTS: "8",
   });
   const nodes = await Promise.all(
@@ -85,6 +86,8 @@ async function fixture(lifetime: number, reservation = 30_000, replicas = 1) {
   );
   const sockets: Socket[] = [];
   const roomCodes: string[] = [];
+  const firstPublisher = duplicates.mock.results[0];
+  duplicates.mockRestore();
   const client = request(nodes[0]!.server);
   async function keys(code: string) {
     const result: string[] = [];
@@ -135,6 +138,13 @@ async function fixture(lifetime: number, reservation = 30_000, replicas = 1) {
     keys,
     redis,
     rooms,
+    failNextPublication() {
+      if (firstPublisher?.type !== "return")
+        throw new Error("Expected a Redis publisher");
+      vi.spyOn(firstPublisher.value, "publish").mockRejectedValueOnce(
+        new Error("Fixture publication failed"),
+      );
+    },
     async expectNoRoomData() {
       const collections = await mongo.listCollections();
       for (const { name } of collections) {
@@ -328,6 +338,10 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
         .expect(429);
       expect(Number(blocked.headers["retry-after"])).toBeGreaterThan(0);
       await f.join(roomCode, 2).expect(429);
+      await f
+        .join(roomCode, 2)
+        .set("Authorization", "Bearer " + host.guestToken)
+        .expect(200);
 
       const before = await f.rooms.inspect(roomCode);
       await expect(
@@ -365,6 +379,40 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
         ok: false,
         code: "rate_limited",
         retryAfter: expect.any(Number),
+      });
+      const remote = seat.parse(
+        (await f.join(other.roomCode, 2).expect(200)).body,
+      );
+      const receiving = await f.connectNamespace(
+        f.newManager(origin, 2),
+        remote.guestToken,
+        "/room",
+      );
+      const newSender = await f.connectNamespace(
+        f.newManager(origin),
+        other.guestToken,
+        "/room",
+      );
+      const disconnected = event(receiving, "disconnect");
+      f.failNextPublication();
+      newSender.emit("message:send", {
+        roomCode: other.roomCode,
+        body: "committed before publish",
+        clientMsgId: "publish-recovery",
+      });
+      await expect(disconnected).resolves.toBe("transport close");
+      const reconnected = await f.connectNamespace(
+        f.newManager(origin, 2),
+        remote.guestToken,
+        "/room",
+      );
+      await expect(
+        reconnected
+          .timeout(1500)
+          .emitWithAck("room:join", { roomCode: other.roomCode }),
+      ).resolves.toMatchObject({
+        ok: true,
+        messages: [{ body: "committed before publish" }],
       });
       await f.expectNoRoomData();
     } finally {

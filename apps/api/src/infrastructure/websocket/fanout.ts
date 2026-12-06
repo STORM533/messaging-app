@@ -3,6 +3,7 @@ import type { RedisClientType } from "redis";
 import type { Server, Socket } from "socket.io";
 
 type BufferListener = (message: Buffer, channel: Buffer) => void;
+const recoveryChannel = "messaging:fanout:resume";
 
 export function createRealtimeFanout(redis: RedisClientType) {
   const publisher = redis.duplicate({ commandsQueueMaxLength: 256 });
@@ -12,6 +13,8 @@ export function createRealtimeFanout(redis: RedisClientType) {
   let subscribed = false;
   let subscribing = false;
   let closed = false;
+  let recoveryRequired = false;
+  let recoveryRetry: NodeJS.Timeout | undefined;
 
   const isReady = () =>
     !closed && subscribed && publisher.isReady && subscriber.isReady;
@@ -21,6 +24,26 @@ export function createRealtimeFanout(redis: RedisClientType) {
     for (const connection of connections) connection.close(true);
   }
 
+  function announceRecovery() {
+    if (!recoveryRequired || recoveryRetry || !isReady()) return;
+    recoveryRequired = false;
+    void publisher.publish(recoveryChannel, "resume").catch(() => {
+      recoveryRequired = true;
+      recoveryRetry = setTimeout(() => {
+        recoveryRetry = undefined;
+        announceRecovery();
+      }, 250).unref();
+    });
+  }
+
+  function publicationFailed() {
+    if (closed) return;
+    reconnectClients();
+    // Recipients on a healthy peer also need to catch up after a local loss.
+    recoveryRequired = true;
+    announceRecovery();
+  }
+
   function subscribe() {
     if (closed || subscribed || subscribing || !subscriber.isReady) return;
     subscribing = true;
@@ -28,6 +51,7 @@ export function createRealtimeFanout(redis: RedisClientType) {
       () => {
         subscribing = false;
         subscribed = true;
+        announceRecovery();
       },
       () => {
         subscribing = false;
@@ -47,7 +71,8 @@ export function createRealtimeFanout(redis: RedisClientType) {
       // The adapter does not await publish promises. Never queue old packets
       // for replay after an outage or let a rejected publish crash the process.
       if (publisher.isReady)
-        void publisher.publish(channel, message).catch(reconnectClients);
+        void publisher.publish(channel, message).catch(publicationFailed);
+      else publicationFailed();
     },
   };
   const sub = {
@@ -74,11 +99,15 @@ export function createRealtimeFanout(redis: RedisClientType) {
         connections.add(connection);
         connection.once("close", () => connections.delete(connection));
       });
+      subscriptions.push(() =>
+        subscriber.subscribe(recoveryChannel, reconnectClients),
+      );
       io.adapter(
         createAdapter(pub, sub, { publishOnSpecificResponseChannel: true }),
       );
       subscriber.on("ready", subscribe);
       for (const client of [publisher, subscriber]) {
+        client.on("ready", announceRecovery);
         client.on("error", () => {
           if (!client.isReady) reconnectClients();
         });
@@ -88,6 +117,7 @@ export function createRealtimeFanout(redis: RedisClientType) {
     },
     async close() {
       closed = true;
+      clearTimeout(recoveryRetry);
       if (subscriber.isOpen) subscriber.destroy();
       if (publisher.isReady) await publisher.close();
       else if (publisher.isOpen) publisher.destroy();

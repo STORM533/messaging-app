@@ -80,7 +80,7 @@ A Redis limiter failure returns `unavailable` and prevents the operation.
 | `RATE_LIMIT_USER_POINTS` | `180` authenticated requests, handshakes and events per account. |
 | `RATE_LIMIT_SOCKET_POINTS` | `120` events per connected namespace socket. |
 | `RATE_LIMIT_GUEST_POINTS` | `120` authenticated guest requests, handshakes and events per seat. |
-| `RATE_LIMIT_ROOM_CODE_POINTS` | `40` join attempts per validly formatted room code. |
+| `RATE_LIMIT_ROOM_CODE_POINTS` | `40` new admission attempts per validly formatted room code. A valid guest can reclaim its own seat under its IP and guest budgets. |
 | `TRUST_PROXY_IP` | `false` for direct API traffic. Compose enables this setting for private API replicas behind Nginx, which overwrites `X-Real-IP`. |
 
 Health and readiness probes do not consume rate-limit points.

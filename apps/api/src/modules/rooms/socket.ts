@@ -194,7 +194,10 @@ export function attachRoomSocket(
     socket.once("disconnect", () => {
       clearTimeout(expiry);
       socket.conn.off("packet", onPacket);
-      void serial(code, () => rooms.detach(guest, device)).catch(() => {});
+      const cleanup = serial(code, () => rooms.detach(guest, device)).catch(
+        () => {},
+      );
+      drain?.trackCleanup(cleanup);
     });
 
     function handle<Input extends { roomCode: string }>(

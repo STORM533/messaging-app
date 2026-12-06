@@ -87,6 +87,14 @@ export function registerAuthRoutes(
     requireOrigin,
     async (request, response) => {
       const current = readCookie(request.headers.cookie, refreshCookie);
+      const identity =
+        current && limits ? await tokens.readRefresh(current) : undefined;
+      const rejection =
+        identity && (await limits?.check(["user", identity.userId]));
+      if (rejection) {
+        replyToLimit(response, rejection);
+        return;
+      }
       const session = current ? await sessions.refresh(current) : undefined;
       if (!session) {
         unauthorized(response);
