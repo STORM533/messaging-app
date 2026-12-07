@@ -44,8 +44,16 @@ aws cloudformation describe-stacks --stack-name "$STACK" \
 
 Keep normal stack rollback enabled. Bootstrap installs the expiry timer, verifies and installs the reviewed release and runtime configuration, starts Redis on the internal Compose network and waits for its health check. CloudFormation can then return the assigned public IPv4 for Atlas access configuration.
 
+If host creation fails, run the following read-only command with the stack ID (available even after rollback). A host-reported FAILURE includes a bounded phase such as `bootstrap-source-fetch`, `bootstrap-compose-checksum`, `bootstrap-runtime-fetch`, `bootstrap-runtime-render`, `bootstrap-redis-pull` or `bootstrap-redis-health`. The labels identify stages without including command lines or runtime values. A signal timeout means CloudFormation received no completion signal.
+
+```sh
+aws cloudformation describe-stack-events --stack-name "$STACK_ID" \
+  --query "StackEvents[?LogicalResourceId=='Host'].[Timestamp,ResourceStatus,ResourceStatusReason]" \
+  --output table
+```
+
 1. Capture `HostInstanceId`, `PublicIPv4` and the ECR outputs. In the dedicated Atlas project's IP Access List, allow only that exact public IPv4 /32 with a temporary entry expiring within the demo window. Verify it is active before deploying. Recheck the address and expiry if the host is replaced.
-2. Verify SSM shows the host online. In an authorized admin session, inspect `systemctl list-timers messaging-expiry.timer`, `stat /etc/messaging-app/runtime.env` and `docker ps`. Root owns the runtime file and ECR credential-helper configuration. Keep runtime values out of session transcripts.
+2. Verify SSM shows the host online. Bootstrap activates SSM before masking SSH service and socket activation, and checks that TCP 22 has no listening socket. In an authorized SSM session, verify `systemctl is-enabled sshd.service` reports `masked` and `ss -H -ltn 'sport = :22'` returns no rows. Inspect `systemctl list-timers messaging-expiry.timer`, `stat /etc/messaging-app/runtime.env` and `docker ps`. Root owns the runtime file and ECR credential-helper configuration. Keep runtime values out of session transcripts.
 3. Configure the release stack and CI with the host ID and repository names. For DNS mode, point the approved hostname at the instance. For guest-only IPv4, obtain a trusted certificate with that IP subject alternative name. Stage the chain and key under root-controlled `/etc/messaging-app/tls/live`, readable by Nginx UID/GID 101.
 4. Follow the signed release procedure. The fixed SSM documents select the Atlas Compose overlay and the host's runtime and TLS paths for both deploy and rollback. Each API slot must pass its direct readiness check (Atlas and Redis) and the release's WSS gate. Verify public HTTPS, guest message exchange and operator rollback on the host.
 

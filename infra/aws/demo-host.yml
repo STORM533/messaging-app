@@ -217,10 +217,20 @@ Resources:
             set -euo pipefail
             umask 077
             export AWS_REGION=us-east-1 AWS_DEFAULT_REGION=us-east-1 AWS_PAGER=''
+            phase=expiry-window
+            phase_file=
             signal_host() {
-              local status=FAILURE
-              if [[ $1 == 0 ]]; then status=SUCCESS; fi
-              aws cloudformation signal-resource --stack-name '${AWS::StackId}' --logical-resource-id Host --unique-id bootstrap --status "$status"
+              local status=FAILURE id=bootstrap child_phase
+              if [[ $1 == 0 ]]; then
+                status=SUCCESS
+              else
+                if [[ -n $phase_file ]] && IFS= read -r child_phase < "$phase_file" && [[ $child_phase =~ ^[a-z][a-z-]{0,31}$ ]]; then
+                  phase=$child_phase
+                fi
+                id="bootstrap-$phase"
+              fi
+              printf 'Messaging bootstrap %s (%s)\n' "$status" "$id"
+              aws cloudformation signal-resource --stack-name '${AWS::StackId}' --logical-resource-id Host --unique-id "$id" --status "$status"
             }
             trap 'signal_host $?' EXIT
             deadline=$(date -u -d '${ExpiresAtUtc}' +%s)
@@ -229,6 +239,7 @@ Resources:
               systemctl poweroff
               exit 1
             fi
+            phase=expiry-timer
             cat > /etc/systemd/system/messaging-expiry.service <<'UNIT'
             [Service]
             Type=oneshot
@@ -244,18 +255,26 @@ Resources:
             UNIT
             systemctl daemon-reload
             systemctl enable --now messaging-expiry.timer
+            phase=git-install
             dnf install -y git
+            phase=source-stage
             stage=$(mktemp -d /opt/.messaging-bootstrap.XXXXXXXX)
             git -C "$stage" init -q
+            phase=source-fetch
             git -C "$stage" fetch --quiet --no-tags https://github.com/STORM533/messaging-app.git refs/heads/main:refs/remotes/origin/main
+            phase=source-verify
             git -C "$stage" merge-base --is-ancestor '${ReviewedMainSha}' refs/remotes/origin/main
             [[ $(git -C "$stage" rev-parse '${ReviewedMainSha}^{commit}') == '${ReviewedMainSha}' ]]
+            phase=source-archive
             install -d -m 0755 "$stage/release"
             (umask 022; git -C "$stage" archive '${ReviewedMainSha}' | tar --no-same-owner -x -C "$stage/release")
+            phase=source-install
             test ! -e /opt/messaging-app
             mv -T "$stage/release" /opt/messaging-app
             rm -rf -- "$stage"
-            /bin/bash /opt/messaging-app/infra/aws/bootstrap-host.sh '${ComposeVersion}' '${ComposeBinarySha256}' '${RuntimeSecretArn}' '${PublicHostname}' '${AWS::AccountId}.dkr.ecr.us-east-1.amazonaws.com'
+            phase=host-entry
+            phase_file=$(mktemp /run/messaging-bootstrap.XXXXXXXX)
+            /bin/bash /opt/messaging-app/infra/aws/bootstrap-host.sh '${ComposeVersion}' '${ComposeBinarySha256}' '${RuntimeSecretArn}' '${PublicHostname}' '${AWS::AccountId}.dkr.ecr.us-east-1.amazonaws.com' "$phase_file"
   Host:
     Type: AWS::EC2::Instance
     CreationPolicy:
