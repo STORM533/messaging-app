@@ -37,12 +37,15 @@ def validate_atlas_uri(uri):
     )
     if not match or match["database"].lower() in {"admin", "local", "config"}:
         raise ValueError
+    query = match["query"]
+    if query is None:
+        return
     options = {
         "appName": r"[A-Za-z0-9._ -]{1,128}", "authSource": "admin",
         "retryWrites": "true", "w": "majority", "tls": "true",
     }
     seen = set()
-    for name, value in parse_qsl(match["query"] or "", strict_parsing=True, keep_blank_values=True):
+    for name, value in parse_qsl(query, strict_parsing=True, keep_blank_values=True):
         if name in seen or name not in options or not re.fullmatch(options[name], value):
             raise ValueError
         seen.add(name)
