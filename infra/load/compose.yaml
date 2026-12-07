@@ -1,0 +1,13 @@
+services:
+  app:
+    environment:
+      APP_ORIGIN: http://localhost
+      GOOGLE_CLIENT_ID: local-load-fixture
+      GOOGLE_CLIENT_SECRET: local-load-fixture
+      GOOGLE_CALLBACK_URL: http://localhost/auth/callback
+      APP_JWT_KEY: ${FIXTURE_KEY:?use infra/load/run.sh}
+  nginx:
+    ports: !reset []
+networks:
+  edge:
+    internal: true
