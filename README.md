@@ -90,6 +90,38 @@ deletes the room, history, and guest identities. Guests need no account.
 The app reports closure through `room:closed`. The `typing:start` and
 `typing:stop` events notify the other room participants.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    Browser["React browser"] -->|"HTTP and WebSocket"| Nginx["Nginx"]
+    Nginx -->|"Proxies to one of three replicas"| API["Express and Socket.IO"]
+    API -->|"Account and chat data"| Mongo["MongoDB or MongoDB Atlas"]
+    API -->|"Fanout, quotas and temporary rooms"| Redis["Private Redis"]
+```
+
+## Measured results
+
+| Check                     | Observed result                                                                                                                                                                                                                                |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Local connection capacity | 5,000 authenticated WebSockets held for 65 seconds with zero socket errors. The three replicas held 1,667, 1,666 and 1,667 sockets.                                                                                                            |
+| Local message delivery    | 256 of 256 sends matched at 32 sockets. Receiver p95 was 217.25 ms and p99 was 234 ms, with zero pair errors.                                                                                                                                  |
+| Local recovery            | API loss recovered through replay in 4.56 s. Redis recovered in 1.55 s after restart, and MongoDB recovered in 0.77 s after unpause. Five stored message IDs matched the observed deliveries. The temporary room closed after Redis restarted. |
+| Mumbai guest demo         | Public HTTPS and two-browser guest messaging over WSS passed. The signed deployment took 3 min 17 s and the GitHub-triggered rollback took 42 s. Forced readiness and WebSocket failures each restored the verified images in about 20 s.      |
+
+The capacity run used a private benchmark overlay with its own Nginx and
+per-IP limits. It measured connected sockets without a concurrent
+message-delivery workload. The 32-socket rehearsal used the default limits,
+and its local p95 exceeded the under-100-ms delivery target. The short tests
+leave production concurrency, sustained latency, and long-term availability
+unmeasured. The AWS demonstration used a temporary guest-only host and was
+removed after verification.
+
+[Guest-room demo (15 seconds)](docs/media/messaging-demo.webm) ·
+[Load environment and commands](infra/load/README.md) ·
+[Mumbai deploy](https://github.com/STORM533/messaging-app/actions/runs/47940074601) ·
+[Mumbai rollback](https://github.com/STORM533/messaging-app/actions/runs/47941542359)
+
 ## Monitor the local stack
 
 The optional monitoring overlay collects metrics from all three replicas and
