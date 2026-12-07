@@ -143,3 +143,7 @@ TEST_OIDC_REDIS_URL=redis://127.0.0.1:6379 npm run test:e2e
 Playwright starts a test server on loopback port 18085. Set
 `PLAYWRIGHT_PORT` to select a different port. The browser tests use a
 simulated Google issuer and create their own signing keys.
+
+The [load rehearsal](infra/load/README.md) records concurrent Socket.IO
+connections and end-to-end message delivery latency on a disposable
+stack.

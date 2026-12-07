@@ -47,3 +47,26 @@ check that all API replicas are ready and sockets reconnect. Account
 clients resume persistent chat from MongoDB. Old guest rooms close and
 participants can create or join a new room. Restart an API replica if it
 fails to reconnect after Redis is healthy.
+
+## Rehearse failures locally
+
+Use the repository's Node and npm versions together with local Docker
+and Compose. The runner starts a fresh project with three API replicas
+and synthetic accounts. It creates and removes its own resources.
+
+```sh
+npm ci --ignore-scripts
+npm run build
+node infra/recovery/rehearse.mjs
+```
+
+The runner kills one API container, restarts Redis, and pauses then
+resumes MongoDB. It compares every acknowledged message ID with both the
+receiving clients' observations and MongoDB's stored sequence. It also
+checks that Redis restart removes the fixture guest room.
+
+On December 7, 2026, a local WSL2 rehearsal at application revision
+`9477d05` matched all five message IDs. Recovery took 4.56 seconds from
+the API kill to client catch-up, 1.55 seconds from Redis start to a
+successful message and replay, and 0.77 seconds from MongoDB unpause to
+successful delivery. These are single-run local observations.
