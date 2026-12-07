@@ -10,6 +10,10 @@ Parameters:
     Type: String
     AllowedPattern: '[a-z0-9]+([/_-][a-z0-9]+)*'
 Rules:
+  DemoRegion:
+    Assertions:
+      - Assert: !Equals [!Ref 'AWS::Region', ap-south-1]
+        AssertDescription: The authorized demo region is ap-south-1.
   SeparateRepositories:
     Assertions:
       - Assert: !Not [!Equals [!Ref ApiRepositoryName, !Ref NginxRepositoryName]]
