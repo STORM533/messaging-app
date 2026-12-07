@@ -1,0 +1,10 @@
+services:
+  app:
+    environment:
+      RATE_LIMIT_IP_POINTS: "5500"
+  nginx:
+    mem_limit: 256m
+    volumes:
+      - ./infra/load/capacity/edge.conf:/etc/nginx/nginx.conf:ro
+    ulimits:
+      nofile: { soft: 16384, hard: 16384 }

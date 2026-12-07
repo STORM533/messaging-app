@@ -38,3 +38,45 @@ On December 7, 2026 the two commands above ran against application revision `c89
 | rehearsal |         256 / 256 |           0 |                     272 |       190.5 / 225 ms |             217.25 / 234 ms |
 
 During the rehearsal a single sample of `ws_connections_active` from each API replica returned 11, 10 and 11 active connections. The generator completed 16 one-second rounds at an offered 16 messages/s. The short run and small baseline sample limit tail estimates. At the higher load receiver p95 rose to 217.25 ms. Neither run isolates which service contributed the added time.
+
+## Staged connection capacity
+
+Run all four stages on a disposable local host, or select one of the
+supported stage sizes for a focused rerun.
+
+```sh
+infra/load/run.sh capacity
+infra/load/run.sh capacity 5000
+```
+
+The phases use 250, 1,000, 2,500 and 5,000 individually authenticated
+`/chat` sockets. Ten k6 workers open about 80 sockets per second, answer
+Engine.IO heartbeats, and keep all sockets connected for a minimum of
+65 seconds after the authentication deadline. The shell checks
+`ws_connections_active` on all three replicas three times during the
+hold. k6 requires exactly the planned number of successful authentications
+and retained sockets, and zero early disconnects or transport errors.
+The runner stops if Docker drops below 2 GiB of available host memory or
+a sampled container reaches 85% of its memory limit.
+
+The capacity-only overlay keeps both Docker networks private. It allows
+up to 5,000 edge connections per IP, 150 connection requests per second
+with a burst of 100, and 5,500 app IP points. Nginx uses 12,288 worker
+connections, a 16,384 file descriptor limit, and 256 MiB. Its CPU limit
+remains 0.5. The normal Compose limits and normal message rehearsal retain
+their own settings.
+
+On December 8, 2026 IST on the same 8-logical-CPU Linux/amd64 Docker host,
+the first staged test held 250, 1,000, and 2,500 sockets at candidate
+`4806c93b48b6a9edd70ccff525c3d519efe7d74e`. Its 5,000 stage did not pass.
+Nginx peaked at about 69.5% of its 128 MiB budget during the 2,500 stage.
+The targeted repeat used the 256 MiB benchmark-only limit at candidate
+`dee009280854a3e8b1f7001b919e2286ad74b20e`. It held all 5,000 sockets
+for the full gate with zero errors. Each replica sample was
+1,667 / 1,666 / 1,667, and Nginx peaked at about 65.5% of its larger
+budget during those samples. The process returned success and cleaned
+up the test project.
+
+This measures connections under a specific local, isolated configuration.
+No messages are sent during the capacity hold. Use the smaller pair
+rehearsal above for message delivery latency and error results.
