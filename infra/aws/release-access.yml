@@ -44,6 +44,7 @@ Resources:
               runCommand:
                 - |
                   set -eu
+                  export ROLLOUT_ATLAS=true
                   export ROLLOUT_ENV_FILE=/etc/messaging-app/runtime.env
                   export ROLLOUT_TLS_DIRECTORY=/etc/messaging-app/tls/live
                   exec /usr/bin/python3 /opt/messaging-app/infra/deploy/rollout.py deploy "$SSM_ApiImage" "$SSM_NginxImage"
@@ -67,6 +68,7 @@ Resources:
               runCommand:
                 - |
                   set -eu
+                  export ROLLOUT_ATLAS=true
                   export ROLLOUT_ENV_FILE=/etc/messaging-app/runtime.env
                   export ROLLOUT_TLS_DIRECTORY=/etc/messaging-app/tls/live
                   exec /usr/bin/python3 /opt/messaging-app/infra/deploy/rollout.py rollback

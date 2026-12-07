@@ -4,9 +4,9 @@ Run `rollout.py` on the Linux host that owns the Compose project. It requires Py
 
 ## First release
 
-1. Set `COMPOSE_PROJECT_NAME` to the persistent stack's project name (default `messaging-app`). This selects the existing networks and MongoDB volume. Set `ROLLOUT_STATE_DIR` to the durable directory shared by every operator and deployment workflow for this project (default `/var/lib/messaging-rollout/<project>`). Give the rollout account exclusive write access and back up this directory. Choose these settings once per host and project.
+1. Set `COMPOSE_PROJECT_NAME` to the persistent stack's project name (default `messaging-app`). This selects the existing networks and any locally managed MongoDB volume. Set `ROLLOUT_STATE_DIR` to the durable directory shared by every operator and deployment workflow for this project (default `/var/lib/messaging-rollout/<project>`). Give the rollout account exclusive write access and back up this directory. Choose these settings once per host and project.
 2. Supply the runtime variables described in [configuration](../../docs/configuration.md) using the host environment or a private Compose env file outside the checkout. Set `ROLLOUT_ENV_FILE` to its absolute path if using a file. Socket verification requires the app's configured origin and signing key. Keep the same runtime configuration available when rolling back.
-3. Prepare MongoDB, its replica set, and Redis once for a new stack. If these services already run under this project, continue to the next step. From the repository root, with `API_IMAGE` and `NGINX_IMAGE` set to full release digests, run the following command. Add `--env-file "$ROLLOUT_ENV_FILE"` before `-f` when using an explicit env file.
+3. For the AWS Atlas demo, follow the [host bootstrap and Atlas access procedure](../aws/demo-host.md). Both AWS SSM documents set `ROLLOUT_ATLAS=true` to select the remote database and private Redis. For a locally managed MongoDB, prepare its replica set and Redis once for a new stack. If these services already run under this project, continue to the next step. From the repository root, with `API_IMAGE` and `NGINX_IMAGE` set to full release digests, run the following command. Add `--env-file "$ROLLOUT_ENV_FILE"` before `-f` when using an explicit env file.
 
    ```sh
    docker compose -p "${COMPOSE_PROJECT_NAME:-messaging-app}" \

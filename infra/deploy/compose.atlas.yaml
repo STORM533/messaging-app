@@ -1,0 +1,19 @@
+# Apply after compose.production.yaml on the Atlas-backed AWS host.
+x-atlas: &atlas
+  depends_on: !override
+    redis:
+      condition: service_healthy
+  environment:
+    MONGODB_URI: ${MONGODB_URI:?supply the Atlas URI in the host runtime file}
+
+services:
+  app:
+    <<: *atlas
+  app-2:
+    <<: *atlas
+  app-3:
+    <<: *atlas
+  mongo: !reset null
+  mongo-init: !reset null
+
+volumes: !reset {}

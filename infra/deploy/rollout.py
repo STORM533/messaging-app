@@ -58,6 +58,8 @@ class Host:
             self.compose.extend(["--env-file", env_file])
         self.compose.extend(["-f", str(ROOT / "compose.yaml")])
         self.compose.extend(["-f", str(HERE / "compose.production.yaml")])
+        if os.environ.get("ROLLOUT_ATLAS") == "true":
+            self.compose.extend(["-f", str(HERE / "compose.atlas.yaml")])
         if tls_directory := os.environ.get("ROLLOUT_TLS_DIRECTORY"):
             if not Path(tls_directory).is_absolute():
                 raise ValueError("ROLLOUT_TLS_DIRECTORY must be an absolute path")

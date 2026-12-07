@@ -5,6 +5,7 @@ import ipaddress
 import json
 import re
 import sys
+from urllib.parse import parse_qsl
 from urllib.request import ProxyHandler, Request, build_opener
 
 
@@ -26,13 +27,34 @@ def public_ipv4():
     return str(address)
 
 
+def validate_atlas_uri(uri):
+    # SRV enables TLS by default. Admit only known options with safe values.
+    credential = r"(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})+"
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    match = re.fullmatch(
+        rf"mongodb\+srv://{credential}:{credential}@(?:{label}\.)+mongodb\.net/"
+        r"(?P<database>[A-Za-z0-9_-]{1,63})(?:\?(?P<query>[^#\s]+))?", uri
+    )
+    if not match or match["database"].lower() in {"admin", "local", "config"}:
+        raise ValueError
+    options = {
+        "appName": r"[A-Za-z0-9._ -]{1,128}", "authSource": "admin",
+        "retryWrites": "true", "w": "majority", "tls": "true",
+    }
+    seen = set()
+    for name, value in parse_qsl(match["query"] or "", strict_parsing=True, keep_blank_values=True):
+        if name in seen or name not in options or not re.fullmatch(options[name], value):
+            raise ValueError
+        seen.add(name)
+
+
 def render(payload, hostname):
     label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
     if hostname and (len(hostname) > 253 or not re.fullmatch(rf"(?:{label}\.)+[a-z]{{2,63}}", hostname)):
         raise ValueError
     origin = "https://" + (hostname or public_ipv4())
     google = ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_CALLBACK_URL")
-    allowed = {"APP_JWT_KEY", "APP_ORIGIN", *google}
+    allowed = {"APP_JWT_KEY", "APP_ORIGIN", "MONGODB_URI", *google}
     if not isinstance(payload, dict) or payload.keys() - allowed:
         raise ValueError
     for value in payload.values():
@@ -40,6 +62,7 @@ def render(payload, hostname):
             raise ValueError
         if "'" in value or "\\" in value:
             raise ValueError
+    validate_atlas_uri(payload.get("MONGODB_URI", ""))
     if payload.get("APP_ORIGIN", origin) != origin:
         raise ValueError
     key = payload.get("APP_JWT_KEY", "")
