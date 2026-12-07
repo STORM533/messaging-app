@@ -16,7 +16,7 @@ test "$(id -u)" = 0
 test "$(uname -m)" = x86_64
 [[ $compose_version =~ ^[1-9][0-9]?\.[0-9]{1,2}\.[0-9]{1,2}$ ]]
 [[ $compose_checksum =~ ^[a-f0-9]{64}$ ]]
-[[ $registry =~ ^[0-9]{12}\.dkr\.ecr\.us-east-1\.amazonaws\.com$ ]]
+[[ $registry =~ ^[0-9]{12}\.dkr\.ecr\.ap-south-1\.amazonaws\.com$ ]]
 phase docker-packages
 dnf install -y docker amazon-ecr-credential-helper
 phase ssm-package

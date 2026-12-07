@@ -12,7 +12,7 @@ Parameters:
     Description: IPv4 subnet with an Internet Gateway route and working VPC DNS.
   AmiId:
     Type: AWS::EC2::Image::Id
-    Description: Independently verified standard Amazon Linux 2023 x86_64 EBS AMI in us-east-1.
+    Description: Independently verified standard Amazon Linux 2023 x86_64 EBS AMI in ap-south-1.
   ReviewedMainSha:
     Type: String
     AllowedPattern: '^[0-9a-f]{40}$'
@@ -31,7 +31,7 @@ Parameters:
     Description: Absolute UTC deadline within the authorized 24-hour window.
   RuntimeSecretArn:
     Type: String
-    AllowedPattern: '^arn:aws:secretsmanager:us-east-1:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+$'
+    AllowedPattern: '^arn:aws:secretsmanager:ap-south-1:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+$'
     Description: Existing same-account JSON secret encrypted with aws/secretsmanager.
   AtlasPort:
     Type: Number
@@ -74,8 +74,8 @@ Parameters:
 Rules:
   DemoBoundary:
     Assertions:
-      - Assert: !Equals [!Ref 'AWS::Region', us-east-1]
-        AssertDescription: The authorized demo region is us-east-1.
+      - Assert: !Equals [!Ref 'AWS::Region', ap-south-1]
+        AssertDescription: The authorized demo region is ap-south-1.
       - Assert: !Equals [!Ref BudgetConfirmation, owner-verified-24h-budget-and-cleanup]
         AssertDescription: The operator must verify the approved budget, deadline and teardown.
       - Assert: !Not [!Equals [!Ref ApiRepositoryName, !Ref NginxRepositoryName]]
@@ -216,7 +216,7 @@ Resources:
             #!/bin/bash
             set -euo pipefail
             umask 077
-            export AWS_REGION=us-east-1 AWS_DEFAULT_REGION=us-east-1 AWS_PAGER=''
+            export AWS_REGION='${AWS::Region}' AWS_DEFAULT_REGION='${AWS::Region}' AWS_PAGER=''
             phase=expiry-window
             phase_file=
             signal_host() {
@@ -274,7 +274,7 @@ Resources:
             rm -rf -- "$stage"
             phase=host-entry
             phase_file=$(mktemp /run/messaging-bootstrap.XXXXXXXX)
-            /bin/bash /opt/messaging-app/infra/aws/bootstrap-host.sh '${ComposeVersion}' '${ComposeBinarySha256}' '${RuntimeSecretArn}' '${PublicHostname}' '${AWS::AccountId}.dkr.ecr.us-east-1.amazonaws.com' "$phase_file"
+            /bin/bash /opt/messaging-app/infra/aws/bootstrap-host.sh '${ComposeVersion}' '${ComposeBinarySha256}' '${RuntimeSecretArn}' '${PublicHostname}' '${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com' "$phase_file"
   Host:
     Type: AWS::EC2::Instance
     CreationPolicy:

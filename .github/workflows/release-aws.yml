@@ -107,7 +107,7 @@ jobs:
         env:
           ROLE_ARN: ${{ vars.RELEASE_ROLE_ARN }}
         run: |
-          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ && "$AWS_REGION" =~ ^[a-z]{2}-[a-z]+-[0-9]+$ ]]
+          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ && "$AWS_REGION" == ap-south-1 ]]
           [[ "$ROLE_ARN" == "arn:aws:iam::${AWS_ACCOUNT_ID}:role/"* ]]
       - &assume-role
         name: Assume the environment's scoped AWS role
