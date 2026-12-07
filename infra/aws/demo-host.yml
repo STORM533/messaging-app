@@ -20,7 +20,7 @@ Parameters:
     Type: String
     Default: '5.8.1'
     AllowedPattern: '^[1-9][0-9]?\.[0-9]{1,2}\.[0-9]{1,2}$'
-    Description: Reviewed Compose release with !reset and extends support.
+    Description: Reviewed Compose release with !reset, !override and extends support.
   ComposeBinarySha256:
     Type: String
     AllowedPattern: '^[0-9a-f]{64}$'
@@ -33,6 +33,25 @@ Parameters:
     Type: String
     AllowedPattern: '^arn:aws:secretsmanager:us-east-1:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+$'
     Description: Existing same-account JSON secret encrypted with aws/secretsmanager.
+  AtlasPort:
+    Type: Number
+    MinValue: 1024
+    MaxValue: 65535
+    Description: Common TCP port in the verified Atlas cluster DNS SRV answers.
+  AtlasNodeCidr1:
+    Type: String
+    AllowedPattern: '^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/32$'
+    Description: Verified Atlas node IPv4 /32 (required).
+  AtlasNodeCidr2:
+    Type: String
+    Default: ''
+    AllowedPattern: '^(?:(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/32)?$'
+    Description: Verified Atlas node IPv4 /32 (optional distinct address).
+  AtlasNodeCidr3:
+    Type: String
+    Default: ''
+    AllowedPattern: '^(?:(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/32)?$'
+    Description: Verified Atlas node IPv4 /32 (optional distinct address).
   PublicHostname:
     Type: String
     Default: ''
@@ -62,6 +81,8 @@ Rules:
       - Assert: !Not [!Equals [!Ref ApiRepositoryName, !Ref NginxRepositoryName]]
         AssertDescription: Supply two different dedicated image repository names.
 Conditions:
+  HasAtlasNode2: !Not [!Equals [!Ref AtlasNodeCidr2, '']]
+  HasAtlasNode3: !Not [!Equals [!Ref AtlasNodeCidr3, '']]
   OpenChallengePort: !Equals [!Ref AllowHttpChallenge, 'true']
 
 Resources:
@@ -101,6 +122,15 @@ Resources:
         # Demo-only outbound TCP 443 to AWS APIs, public release registries and ACME.
         #trivy:ignore:AVD-AWS-0104:exp:2026-12-13
         - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+        - {IpProtocol: tcp, FromPort: !Ref AtlasPort, ToPort: !Ref AtlasPort, CidrIp: !Ref AtlasNodeCidr1}
+        - !If
+          - HasAtlasNode2
+          - {IpProtocol: tcp, FromPort: !Ref AtlasPort, ToPort: !Ref AtlasPort, CidrIp: !Ref AtlasNodeCidr2}
+          - !Ref 'AWS::NoValue'
+        - !If
+          - HasAtlasNode3
+          - {IpProtocol: tcp, FromPort: !Ref AtlasPort, ToPort: !Ref AtlasPort, CidrIp: !Ref AtlasNodeCidr3}
+          - !Ref 'AWS::NoValue'
       Tags:
         - {Key: project, Value: messaging-app}
         - {Key: environment, Value: demo}
@@ -159,8 +189,7 @@ Resources:
     Properties:
       LaunchTemplateData:
         ImageId: !Ref AmiId
-        InstanceType: t3.medium
-        CreditSpecification: {CpuCredits: standard}
+        InstanceType: c7i-flex.large
         MetadataOptions: {HttpEndpoint: enabled, HttpTokens: required, HttpPutResponseHopLimit: 1}
         InstanceInitiatedShutdownBehavior: terminate
         IamInstanceProfile: {Arn: !GetAtt HostProfile.Arn}
@@ -234,8 +263,6 @@ Resources:
     Properties:
       BlockDeviceMappings:
         - DeviceName: /dev/xvda
-          Ebs: {VolumeSize: 16, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true}
-        - DeviceName: /dev/sdf
           Ebs: {VolumeSize: 16, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true}
       LaunchTemplate:
         LaunchTemplateId: !Ref HostSettings

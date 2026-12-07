@@ -101,6 +101,9 @@ boundaries, and STRIDE threat model. Operators can use the
 [datastore recovery guide](docs/recovery.md) to rehearse a MongoDB restore
 or recover from a Redis restart.
 
+The [AWS demo runbook](infra/aws/demo-host.md) covers the Atlas-backed
+deployment, the private Redis service on EC2, and cleanup.
+
 ## Develop and verify
 
 Use Node.js `24.22.1` (see `.nvmrc`) and npm `12.2.1`. The repository

@@ -1,14 +1,11 @@
-# Bootstrap alongside compose.yaml before the first app release.
+# Run with the repository root as --project-directory.
 services:
-  mongo:
-    restart: unless-stopped
   redis:
+    extends:
+      file: compose.yaml
+      service: redis
     restart: unless-stopped
 
-volumes:
-  mongo-data:
-    driver: local
-    driver_opts:
-      type: none
-      o: bind
-      device: /srv/messaging-data/mongo
+networks:
+  data:
+    internal: true

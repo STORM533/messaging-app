@@ -13,60 +13,11 @@ test "$(uname -m)" = x86_64
 [[ $compose_version =~ ^[1-9][0-9]?\.[0-9]{1,2}\.[0-9]{1,2}$ ]]
 [[ $compose_checksum =~ ^[a-f0-9]{64}$ ]]
 [[ $registry =~ ^[0-9]{12}\.dkr\.ecr\.us-east-1\.amazonaws\.com$ ]]
-dnf install -y docker amazon-ecr-credential-helper amazon-ec2-utils e2fsprogs diffutils
+dnf install -y docker amazon-ecr-credential-helper
 dnf upgrade -y amazon-ssm-agent
 systemctl enable --now amazon-ssm-agent
 systemctl is-active --quiet messaging-expiry.timer
 
-# On Nitro the kernel's NVMe enumeration order is independent of the EC2 name.
-data_disk=
-for disk in /dev/nvme*n1; do
-  [[ -b $disk ]] || continue
-  mapping=$(/sbin/ebsnvme-id -b "$disk" 2>/dev/null) || continue
-  if [[ ${mapping#/dev/} == sdf ]]; then
-    [[ -z $data_disk ]]
-    data_disk=$disk
-  fi
-done
-[[ -b $data_disk ]]
-[[ $(blockdev --getsize64 "$data_disk") == 17179869184 ]]
-[[ $(lsblk -nr -o NAME "$data_disk" | wc -l) -eq 1 ]]
-target=/srv/messaging-data
-install -d -m 0755 "$target"
-signature=$(wipefs --noheadings --output TYPE "$data_disk" | tr -d '[:space:]')
-if [[ -z $signature ]]; then
-  # Refuse even an unrecognized filesystem or unpartitioned disk containing data.
-  [[ -z $(lsblk -dn -o MOUNTPOINTS "$data_disk" | tr -d '[:space:]') ]]
-  cmp --silent --bytes=17179869184 "$data_disk" /dev/zero
-  mkfs.ext4 -q -L MSG_DEMO_DATA "$data_disk"
-else
-  [[ $signature == ext4 && $(blkid -s LABEL -o value "$data_disk") == MSG_DEMO_DATA ]]
-fi
-uuid=$(blkid -s UUID -o value "$data_disk")
-[[ $uuid =~ ^[a-f0-9-]{36}$ ]]
-existing=$(findmnt --fstab -rn -M "$target" -o SOURCE || true)
-if [[ -z $existing ]]; then
-  printf 'UUID=%s %s ext4 defaults,nodev,nosuid,noexec 0 2\n' "$uuid" "$target" >> /etc/fstab
-else
-  [[ $existing == "UUID=$uuid" ]]
-fi
-systemctl daemon-reload
-if ! mountpoint -q "$target"; then
-  [[ -z $(lsblk -dn -o MOUNTPOINTS "$data_disk" | tr -d '[:space:]') ]]
-  [[ -z $(find "$target" -mindepth 1 -print -quit) ]]
-  mount "$target"
-fi
-[[ $(findmnt -rn -M "$target" -o UUID) == "$uuid" ]]
-install -d -m 0700 -o 999 -g 999 "$target/mongo"
-
-install -d -m 0755 /etc/systemd/system/docker.service.d
-cat > /etc/systemd/system/docker.service.d/messaging-data.conf <<'UNIT'
-[Unit]
-RequiresMountsFor=/srv/messaging-data
-[Service]
-ExecStartPre=/usr/bin/mountpoint -q /srv/messaging-data
-UNIT
-systemctl daemon-reload
 systemctl enable --now docker
 
 stage=$(mktemp -d)
@@ -91,16 +42,6 @@ aws secretsmanager get-secret-value --secret-id "$secret_arn" --version-stage AW
   python3 infra/aws/render-runtime.py "$hostname" > "$runtime"
 mv -T "$runtime" /etc/messaging-app/runtime.env
 
-compose=(docker compose -p messaging-app --env-file /etc/messaging-app/runtime.env
-  -f compose.yaml -f infra/aws/compose.data.yaml)
-"${compose[@]}" up -d --wait --wait-timeout 180 mongo redis
-"${compose[@]}" run --rm --no-deps -T mongo-init
-for _ in {1..45}; do
-  if "${compose[@]}" exec -T mongo mongosh --norc --quiet \
-    --eval 'quit(db.hello().isWritablePrimary === true ? 0 : 1)' >/dev/null; then
-    exit 0
-  fi
-  sleep 2
-done
-echo 'MongoDB primary election timed out' >&2
-exit 1
+# Host creation can finish before the operator adds its assigned IPv4 to Atlas.
+docker compose --project-directory "$PWD" -p messaging-app -f infra/aws/compose.data.yaml \
+  up -d --wait --wait-timeout 180 redis
