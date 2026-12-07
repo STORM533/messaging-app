@@ -28,7 +28,7 @@ sample() {
   awk '{if ($2+0 >= 85) {print "Stopped at 85% container memory limit: " $1 > "/dev/stderr"; exit 1}}' <<< "$resources"
 }
 
-for stage in 250 1000 2500 5000; do
+for stage in "${capacity_stages[@]}"; do
   headroom
   echo "Starting $stage socket stage"
   "${engine[@]}" run --detach --name "$runner" --network "${project}_edge" \
@@ -41,7 +41,9 @@ for stage in 250 1000 2500 5000; do
   sleep $(( 13 + (stage+79)/80 ))
   for sample_no in 1 2 3; do
     if ! sample; then
-      "${engine[@]}" logs --tail 45 "$runner" >&2
+      "${engine[@]}" inspect -f 'runner status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' "$runner" >&2
+      "${engine[@]}" logs "$runner" 2>&1 | awk '!/was stopped because the VU iteration was interrupted/' | tail -n 45 >&2
+      compose logs --tail 20 nginx >&2
       exit 1
     fi
     if (( sample_no < 3 )); then sleep 17; fi

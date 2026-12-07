@@ -5,9 +5,16 @@ case $mode in
   baseline) pairs=2 ;;
   rehearsal) pairs=16 ;;
   capacity) ;;
-  *) echo "Usage: infra/load/run.sh [baseline|rehearsal|capacity]" >&2; exit 2 ;;
+  *) echo "Usage: infra/load/run.sh baseline|rehearsal|capacity [250|1000|2500|5000]" >&2; exit 2 ;;
 esac
-if (( $# > 1 )); then exit 2; fi
+capacity_stages=(250 1000 2500 5000)
+if (( $# > 1 )); then
+  if [[ $mode != capacity ]] || (( $# != 2 )); then exit 2; fi
+  case $2 in
+    250|1000|2500|5000) capacity_stages=("$2") ;;
+    *) echo "Select 250, 1000, 2500, or 5000 sockets." >&2; exit 2 ;;
+  esac
+fi
 cd "$(dirname "$0")/../.."
 umask 077
 scratch=$(mktemp -d)
