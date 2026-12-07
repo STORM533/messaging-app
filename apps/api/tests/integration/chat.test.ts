@@ -102,6 +102,11 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
         .get("/chats")
         .set("Authorization", "Bearer " + guest)
         .expect(401);
+      await client
+        .post("/chats")
+        .set("Authorization", "Bearer " + firstToken)
+        .send({ type: "direct", participantId: second, creatorId: outsider })
+        .expect(400, { status: "invalid_request" });
       const created = await client
         .post("/chats")
         .set("Authorization", "Bearer " + firstToken)
@@ -157,6 +162,12 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
       });
 
       const firstInput = { chatId, clientMsgId: "fixture-one", body: "first" };
+      await expect(
+        sender.timeout(2000).emitWithAck("message:send", {
+          ...firstInput,
+          senderId: outsider,
+        }),
+      ).resolves.toEqual({ ok: false, code: "invalid_request" });
       const live = new Promise<unknown>((resolve) =>
         receiver.once("message:new", resolve),
       );
