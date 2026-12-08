@@ -46,7 +46,8 @@ a name matches multiple accounts, ask the recipient for a more specific
 name. Use **Guest rooms** to create a temporary room or join with an
 eight-character code. Configure
 `APP_ORIGIN` and `APP_JWT_KEY` for guest-only use. The host can copy a
-shareable room link from the open room.
+shareable room link from the open room. Guests can open the link and select
+**Join room**. The room shows the remaining time for every participant.
 
 ## Persistent chat
 
