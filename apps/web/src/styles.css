@@ -383,6 +383,12 @@ textarea {
   background: var(--tint);
   border-radius: 0.65rem;
 }
+.moderation-report {
+  max-height: 35vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  flex-shrink: 0;
+}
 .check {
   display: flex;
   align-items: center;
