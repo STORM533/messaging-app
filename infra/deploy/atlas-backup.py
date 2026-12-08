@@ -20,12 +20,11 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 
 REGION = "ap-south-1"
 PROJECT = "messaging-app"
-DATABASE = "messaging_app"
 SLOTS = ("app", "app-2", "app-3")
 DUMP_NAME = "messaging-atlas-backup-dump"
 DUMP_IMAGE = "mongo:8.0.38-noble@sha256:52afee5c058069f3b4c1517eaf65a8326d9f58ce4ef4fd076043b8eab6905112"
@@ -35,6 +34,7 @@ ROLLOUT_STATE = Path("/var/lib/messaging-rollout") / PROJECT
 BACKUP_STATE = Path("/var/lib/messaging-backup")
 CONTROL = Path("/etc/messaging-app/backup/control")
 CREDENTIAL = CONTROL.parent / "atlas-tools.json"
+APP_RUNTIME = CONTROL.parent.parent / "runtime.env"
 STAGING = BACKUP_STATE / "archive.gz"
 PAUSE = CONTROL / "pause"
 STATUS_PROBE = """
@@ -150,15 +150,25 @@ def preflight():
             or credential.st_mode & 0o077):
         raise RuntimeError("Atlas tools configuration must be a root-owned private file")
     uri = urlsplit(json.loads(CREDENTIAL.read_text())["uri"])
-    if uri.scheme != "mongodb+srv" or not uri.hostname or not uri.hostname.endswith(".mongodb.net"):
-        raise RuntimeError("Atlas tools configuration must address an Atlas SRV cluster")
+    lines = APP_RUNTIME.read_text().splitlines()
+    runtime_line, = (line for line in lines if line.startswith("MONGODB_URI="))
+    app_uri = urlsplit(runtime_line.partition("=")[2].strip("'"))
+    database = uri.path.removeprefix("/")
+    if (uri.scheme != "mongodb+srv" or not uri.hostname
+            or not uri.hostname.endswith(".mongodb.net")
+            or uri.hostname != app_uri.hostname or uri.path != app_uri.path
+            or not uri.username or not app_uri.username
+            or unquote(uri.username) == unquote(app_uri.username)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,63}", database)
+            or database.lower() in {"admin", "config", "local"}):
+        raise RuntimeError("Backup user must be separate and use the live Atlas database")
     if shutil.disk_usage(BACKUP_STATE).free < 2 * MAX_BYTES:
         raise RuntimeError("Insufficient private scratch space for Atlas backup")
     capture("docker", "image", "inspect", "--format", "{{.Id}}", DUMP_IMAGE, timeout=5)
-    return bucket
+    return bucket, database
 
 
-def archive(slots):
+def archive(slots, database):
     if any(status(slot).get("generation") is not None for slot in slots):
         raise RuntimeError("API replicas are already paused")
     generation = uuid.uuid4().hex
@@ -173,7 +183,7 @@ def archive(slots):
                 "--memory", "256m", "--cpus", "0.75",
                 "--mount", f"type=bind,src={CREDENTIAL},dst=/run/atlas-tools.json,readonly",
                 "--entrypoint", "mongodump", DUMP_IMAGE,
-                "--config=/run/atlas-tools.json", f"--db={DATABASE}",
+                "--config=/run/atlas-tools.json", f"--db={database}",
                 "--excludeCollection=sessions", "--numParallelCollections=1", "--archive", "--gzip",
             ]
             subprocess.run(
@@ -218,10 +228,10 @@ def upload(bucket, key):
 def backup():
     key = f"atlas/{datetime.now(timezone.utc).date()}.archive.gz"
     with exclusive(ROLLOUT_STATE / "rollout.lock"):
-        bucket = preflight()
+        bucket, database = preflight()
         if os.path.lexists(PAUSE):
             raise RuntimeError("Recover the previous Atlas backup pause first")
-        archive(verified_slots())
+        archive(verified_slots(), database)
     upload(bucket, key)
 
 

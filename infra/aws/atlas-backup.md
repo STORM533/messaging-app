@@ -15,7 +15,7 @@ again after a restore.
    output in the private operator handoff. The host can create daily
    objects. The operator uses separate read credentials to recover them.
 2. Create a dedicated Atlas database user with the `read` role on
-   `messaging_app`. Keep the existing exact EC2 IP allowlist entry. On the
+   the database named in the host’s live Atlas URI. Keep the existing exact EC2 IP allowlist entry. On the
    encrypted host volume, place a root-only MongoDB Tools configuration
    file at `/etc/messaging-app/backup/atlas-tools.json`. It must contain
    the read-only connection URI under the `uri` key. Use a private
