@@ -101,9 +101,12 @@ test("signs in through the OIDC callback and delivers a persistent chat message"
       bob.getByRole("textbox", { name: "Message" }),
     ).toBeInViewport();
 
-    const logout = Promise.withResolvers<void>();
+    let finishLogout!: () => void;
+    const pendingLogout = new Promise<void>((resolve) => {
+      finishLogout = resolve;
+    });
     await bob.route("**/auth/logout", async (route) => {
-      await logout.promise;
+      await pendingLogout;
       await route.continue();
     });
     const revoked = bob.waitForResponse(
@@ -118,7 +121,7 @@ test("signs in through the OIDC callback and delivers a persistent chat message"
         0,
       );
     } finally {
-      logout.resolve();
+      finishLogout();
     }
     expect((await revoked).status()).toBe(204);
     await bob.reload();
