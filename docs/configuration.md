@@ -67,6 +67,11 @@ sign-in, and any replay of a rotated refresh token revokes its family.
 The browser uses Web Locks to serialize refresh requests across tabs.
 Use a browser with Web Locks support on localhost or HTTPS.
 
+For the hosted app, register `https://storm-messaging.duckdns.org/auth/callback`
+on a separate Google Web application client. Give each API replica the same
+server-side configuration through the AWS runtime secret. The browser
+continues to use the same origin for the app and its callback. [Hosted Google setup](../infra/aws/demo-host.md#duckdns-and-hosted-google-sign-in)
+
 ## Guest rooms
 
 | Variable | Behavior |
