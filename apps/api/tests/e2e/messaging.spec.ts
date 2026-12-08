@@ -101,6 +101,31 @@ test("signs in through the OIDC callback and delivers a persistent chat message"
       bob.getByRole("textbox", { name: "Message" }),
     ).toBeInViewport();
 
+    await bob
+      .getByRole("listitem")
+      .filter({ hasText: followup })
+      .getByRole("button", { name: /Report message from Alice Fixture/ })
+      .click();
+    await bob
+      .getByRole("combobox", { name: "Reason" })
+      .selectOption("harassment");
+    await bob.getByRole("button", { name: "Submit report" }).click();
+    await expect(bob.getByText("Report submitted.")).toBeVisible();
+    await bob.getByRole("button", { name: "Participants" }).click();
+    await bob.getByRole("button", { name: "Block", exact: true }).click();
+    await bob.getByRole("button", { name: "Confirm block" }).click();
+    await expect(bob.getByRole("textbox", { name: "Message" })).toBeDisabled();
+    await expect(
+      page.getByText("This conversation is unavailable."),
+    ).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Message" })).toBeDisabled();
+    await expect(timeline.getByText(message)).toBeVisible();
+    await bob.getByRole("button", { name: "Unblock" }).click();
+    await expect(page.getByRole("textbox", { name: "Message" })).toBeEnabled();
+    const afterUnblock = "A new message after unblocking";
+    await send(page, afterUnblock);
+    await expect(timeline.getByText(afterUnblock)).toBeVisible();
+
     let finishLogout!: () => void;
     const pendingLogout = new Promise<void>((resolve) => {
       finishLogout = resolve;

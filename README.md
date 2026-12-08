@@ -81,6 +81,18 @@ reports unread counts. Chat members can query per-device online state
 with `presence:get` and send `typing:start` or `typing:stop`. An
 unresponsive device's presence expires within 30 seconds.
 
+### Block and report
+
+Open **Participants** in a direct chat to block or unblock the other account.
+New direct messages pause for both accounts while either block is active.
+The chat’s history stays readable, and shared groups keep their normal
+membership rules. Each account can only remove its own block.
+
+Select **Report conversation** under **Participants** or **Report message**
+on an incoming message. A report records a reason and, when selected, a
+reference to that message. Owners review reports in Atlas Data Explorer
+under the application database’s `reports` collection.
+
 ## Temporary guest rooms
 
 Set `APP_ORIGIN` and `APP_JWT_KEY` to enable rooms without Google setup.
