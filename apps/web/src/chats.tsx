@@ -165,6 +165,7 @@ export function Chats({ profile }: { profile: Profile }) {
     connection.on("message:new", (message: ChatMessage) => {
       if (message.chatId !== selectedChat.current) refresh();
     });
+    connection.on("chat:availability", refresh);
     connection.on("disconnect", (reason) => {
       if (reason === "io server disconnect") connection.connect();
     });
@@ -833,11 +834,9 @@ function Conversation({
                   Unblock
                 </button>
               ) : (
-                !chat.blocked && (
-                  <button type="button" onClick={() => setConfirmBlock(true)}>
-                    Block
-                  </button>
-                )
+                <button type="button" onClick={() => setConfirmBlock(true)}>
+                  Block
+                </button>
               ))}
             <button
               type="button"
