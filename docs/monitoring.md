@@ -38,3 +38,42 @@ Stop the stack with:
 ```sh
 docker compose -f compose.yaml -f compose.monitoring.yaml down
 ```
+
+## Inspect an AWS pilot over Session Manager
+
+The public Nginx route returns 404 for `/metrics`. An operator can
+collect metrics on their workstation over three Systems Manager
+port-forwarding sessions. Keep the Prometheus and Grafana listeners on
+operator loopback. The EC2 security group needs no additional inbound rule.
+
+From an authorized SSM shell on the EC2 host, find each API slot's
+current address on `messaging-app_scrape`. Run this once for each service
+label `app`, `app-2`, and `app-3`:
+
+```sh
+slot=app
+container=$(docker ps -q --filter label=com.docker.compose.project=messaging-app \
+  --filter "label=com.docker.compose.service=$slot")
+docker inspect --format '{{(index .NetworkSettings.Networks "messaging-app_scrape").IPAddress}}' "$container"
+```
+
+On the workstation, confirm the Session Manager plugin is installed and
+the operator identity may open the port-forwarding document on that
+instance. For the first slot, set `HOST_ID` to the pilot instance ID and
+`APP_IP` to the private container address:
+
+```sh
+aws ssm start-session --region ap-south-1 --target "$HOST_ID" \
+  --document-name AWS-StartPortForwardingSessionToRemoteHost \
+  --parameters "{\"host\":[\"$APP_IP\"],\"portNumber\":[\"3000\"],\"localPortNumber\":[\"19301\"]}"
+```
+
+Keep that session open and repeat for the other slots on local ports
+19302 and 19303. Point a workstation Prometheus job named
+`messaging-api` at the three loopback targets, with `metrics_path` set to
+`/metrics`. Use the existing rules and dashboard. Verify three healthy
+targets before interpreting the charts. Refresh the slot addresses and
+tunnels after a rollout replaces containers. Close the sessions at the
+end of the inspection.
+
+[Session Manager port forwarding](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-sessions-start.html#sessions-remote-port-forwarding)
