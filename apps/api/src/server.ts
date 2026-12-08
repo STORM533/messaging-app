@@ -3,6 +3,7 @@ import type { Duplex } from "node:stream";
 import { createApp } from "./app.js";
 import { loadAuthEnv } from "./config/auth-env.js";
 import { loadEnv } from "./config/env.js";
+import { BackupControl } from "./infrastructure/backup-control.js";
 import { startDatastores } from "./infrastructure/datastores.js";
 import { createDrain } from "./infrastructure/drain.js";
 import { createMetrics } from "./infrastructure/metrics.js";
@@ -41,13 +42,15 @@ const metrics = createMetrics({
 });
 const limits = createRateLimits(redis, env, metrics.rateLimited);
 const tokens = auth ? createAppTokens(auth.origin, auth.signingKey) : undefined;
-const chats = auth?.google ? createChatStore(mongo) : undefined;
+const backup = new BackupControl(process.env.BACKUP_CONTROL_DIR);
+const chats = auth?.google ? createChatStore(mongo, backup) : undefined;
 const rooms = tokens
   ? createRoomStore(redis, tokens, ROOM_TTL_SECONDS * 1000)
   : undefined;
 const fanout = auth ? createRealtimeFanout(redis) : undefined;
 
 const app = createApp({
+  backup,
   isReady: async () => (!fanout || fanout.isReady()) && (await isReady()),
   isDraining: drain.isDraining,
   limits,

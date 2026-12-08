@@ -1,0 +1,16 @@
+[Unit]
+Description=Reconcile an interrupted Atlas backup after host startup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/messaging-app/backup/settings.env
+ExecStart=/usr/bin/python3 /opt/messaging-app/infra/deploy/atlas-backup.py recover
+TimeoutStartSec=60s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

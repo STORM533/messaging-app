@@ -1,0 +1,19 @@
+# Optional overlay for Atlas hosts with the root-managed backup control directory.
+x-backup-control: &backup-control
+  environment:
+    BACKUP_CONTROL_DIR: /run/messaging-backup
+  volumes:
+    - type: bind
+      source: ${ROLLOUT_BACKUP_CONTROL_DIR:?supply the backup control directory}
+      target: /run/messaging-backup
+      read_only: true
+      bind:
+        create_host_path: false
+
+services:
+  app:
+    <<: *backup-control
+  app-2:
+    <<: *backup-control
+  app-3:
+    <<: *backup-control

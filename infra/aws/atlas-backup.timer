@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Atlas backup after the Mumbai maintenance window begins
+
+[Timer]
+OnCalendar=*-*-* 22:30:00 UTC
+Unit=atlas-backup.service
+Persistent=false
+
+[Install]
+WantedBy=timers.target
