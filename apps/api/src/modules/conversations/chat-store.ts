@@ -16,11 +16,18 @@ const storage = {
 } as const;
 
 export const maxChatMembers = 50;
+export const reportReasons = [
+  "spam",
+  "harassment",
+  "threats",
+  "other",
+] as const;
 
 const chatSchema = new Schema(
   {
     type: { type: String, enum: ["direct", "group"], required: true },
     directKey: { type: String, immutable: true },
+    blockedBy: { type: [Schema.Types.ObjectId], default: undefined },
     name: { type: String, default: null },
     members: { type: [Schema.Types.ObjectId], required: true },
     createdBy: { type: Schema.Types.ObjectId, required: true, immutable: true },
@@ -50,6 +57,17 @@ const messageSchema = new Schema(
 messageSchema.index({ chatId: 1, sequence: -1 }, { unique: true });
 messageSchema.index({ chatId: 1, clientMsgId: 1 }, { unique: true });
 
+const reportSchema = new Schema(
+  {
+    chatId: { type: Schema.Types.ObjectId, required: true },
+    reporterId: { type: Schema.Types.ObjectId, required: true },
+    reason: { type: String, enum: reportReasons, required: true },
+    messageId: { type: Schema.Types.ObjectId },
+    createdAt: { type: Date, required: true },
+  },
+  storage,
+);
+
 type Recipient = string | { displayName: string };
 
 type StoredChat = InferSchemaType<typeof chatSchema> & { _id: Types.ObjectId };
@@ -67,6 +85,7 @@ export class ChatStoreError extends Error {
   constructor(
     readonly code:
       | "not_found"
+      | "chat_unavailable"
       | "invalid_chat"
       | "invalid_cursor"
       | "message_id_conflict"
@@ -78,11 +97,24 @@ export class ChatStoreError extends Error {
   }
 }
 
-function chatSummary(chat: StoredChat, names: Map<string, string | null>) {
+function blockState(chat: Pick<StoredChat, "blockedBy">, userId: string) {
+  const blockers = chat.blockedBy ?? [];
+  return {
+    blocked: blockers.length > 0,
+    blockedByMe: blockers.some((member) => member.equals(userId)),
+  };
+}
+
+function chatSummary(
+  chat: StoredChat,
+  names: Map<string, string | null>,
+  userId: string,
+) {
   const members = chat.members.map((id) => id.toHexString());
   return {
     id: chat._id.toHexString(),
     type: chat.type,
+    ...blockState(chat, userId),
     name: chat.name ?? null,
     members,
     memberProfiles: members.map((id) => ({
@@ -129,6 +161,7 @@ async function retryDuplicate<Result>(write: () => Promise<Result>) {
 export function createChatStore(connection: Connection) {
   const chats = connection.model("Chat", chatSchema, "chats");
   const messages = connection.model("Message", messageSchema, "messages");
+  const reports = connection.model("Report", reportSchema, "reports");
   const receipts = createReceiptStore(connection);
   const users = createGoogleUsers(connection);
   let indexes: Promise<unknown> | undefined;
@@ -195,7 +228,8 @@ export function createChatStore(connection: Connection) {
         throw error;
       });
     if (!chat) throw new Error("Direct chat could not be saved");
-    return chatSummary(chat, names);
+    if (chat.blockedBy?.length) throw new ChatStoreError("chat_unavailable");
+    return chatSummary(chat, names, userId);
   }
 
   async function createGroup(
@@ -220,7 +254,7 @@ export function createChatStore(connection: Connection) {
       createdAt: new Date(),
       lastSequence: 0,
     });
-    return chatSummary(chat, names);
+    return chatSummary(chat, names, userId);
   }
 
   async function addMember(
@@ -259,6 +293,7 @@ export function createChatStore(connection: Connection) {
     return chatSummary(
       chat,
       await users.memberNames(chat.members.map((id) => id.toHexString())),
+      ownerId,
     );
   }
 
@@ -281,7 +316,64 @@ export function createChatStore(connection: Connection) {
     return chatSummary(
       chat,
       await users.memberNames(chat.members.map((id) => id.toHexString())),
+      ownerId,
     );
+  }
+
+  async function setBlocked(userId: string, chatId: string, blocked: boolean) {
+    await ready();
+    const member = new mongoose.Types.ObjectId(userId);
+    const chat = await chats
+      .findOneAndUpdate(
+        { _id: chatId, type: "direct", members: member },
+        blocked
+          ? { $addToSet: { blockedBy: member } }
+          : { $pull: { blockedBy: member } },
+        { returnDocument: "before", writeConcern: { w: "majority" } },
+      )
+      .select("members blockedBy")
+      .lean()
+      .exec();
+    if (!chat) throw new ChatStoreError("not_found");
+    const previous = chat.blockedBy ?? [];
+    return {
+      state: {
+        blocked: blocked || previous.some((id) => !id.equals(member)),
+        blockedByMe: blocked,
+      },
+      changed: previous.some((id) => id.equals(member)) !== blocked,
+      memberIds: chat.members.map((id) => id.toHexString()),
+    };
+  }
+
+  async function report(
+    userId: string,
+    chatId: string,
+    reason: (typeof reportReasons)[number],
+    messageId?: string,
+  ) {
+    await ready();
+    return connection.transaction(async (session) => {
+      if (
+        !(await chats.exists({ _id: chatId, members: userId }).session(session))
+      ) {
+        throw new ChatStoreError("not_found");
+      }
+      if (
+        messageId &&
+        !(await messages.exists({ _id: messageId, chatId }).session(session))
+      ) {
+        throw new ChatStoreError("not_found");
+      }
+      const saved = await new reports({
+        chatId,
+        reporterId: userId,
+        reason,
+        messageId,
+        createdAt: new Date(),
+      }).save({ session });
+      return { id: saved._id.toHexString() };
+    }, durableTransaction);
   }
 
   async function list(userId: string) {
@@ -308,7 +400,7 @@ export function createChatStore(connection: Connection) {
           sequence: { $gt: readSequences.get(chat._id.toHexString()) ?? 0 },
           senderId: { $ne: userId },
         });
-        return { ...chatSummary(chat, names), unreadCount };
+        return { ...chatSummary(chat, names, userId), unreadCount };
       }),
     );
   }
@@ -318,10 +410,18 @@ export function createChatStore(connection: Connection) {
     return Boolean(await chats.exists({ _id: chatId, members: userId }));
   }
 
-  async function memberIds(userId: string, chatId: string) {
+  async function memberIds(
+    userId: string,
+    chatId: string,
+    requireAvailable = false,
+  ) {
     await ready();
     const chat = await chats
-      .findOne({ _id: chatId, members: userId })
+      .findOne({
+        _id: chatId,
+        members: userId,
+        ...(requireAvailable && { "blockedBy.0": { $exists: false } }),
+      })
       .select("members")
       .lean()
       .exec();
@@ -421,7 +521,12 @@ export function createChatStore(connection: Connection) {
 
     return retryDuplicate(() =>
       connection.transaction(async (session) => {
-        const chat = await chats.exists(membership).session(session);
+        const chat = await chats
+          .findOne(membership)
+          .select("blockedBy")
+          .session(session)
+          .lean()
+          .exec();
         if (!chat) throw new ChatStoreError("not_found");
 
         const existing = await messages
@@ -429,27 +534,28 @@ export function createChatStore(connection: Connection) {
           .session(session)
           .lean()
           .exec();
-        if (existing) {
-          if (
-            existing.senderId.toHexString() !== userId ||
-            existing.body !== body
-          ) {
-            throw new ChatStoreError("message_id_conflict");
-          }
+        if (
+          existing?.senderId.toHexString() === userId &&
+          existing.body === body
+        ) {
           return { message: messageSummary(existing), inserted: false };
         }
+        if (chat.blockedBy?.length)
+          throw new ChatStoreError("chat_unavailable");
+        if (existing) throw new ChatStoreError("message_id_conflict");
 
         const now = new Date();
         const updated = await chats
           .findOneAndUpdate(
-            membership,
+            // The sequence update and block mutations serialize on the same chat.
+            { ...membership, "blockedBy.0": { $exists: false } },
             { $inc: { lastSequence: 1 }, $max: { lastMessageAt: now } },
             { session, returnDocument: "after" },
           )
           .select("lastSequence")
           .lean()
           .exec();
-        if (!updated) throw new ChatStoreError("not_found");
+        if (!updated) throw new ChatStoreError("chat_unavailable");
 
         const message = await new messages({
           chatId,
@@ -470,6 +576,8 @@ export function createChatStore(connection: Connection) {
     createGroup,
     addMember,
     removeMember,
+    setBlocked,
+    report,
     list,
     isMember,
     memberIds,
