@@ -15,6 +15,7 @@ const roomMessage = z.object({
   id: z.uuidv4(),
   roomCode,
   guestId: z.uuidv4(),
+  guestNumber: z.int().positive().optional(),
   clientMsgId: z.string(),
   body: z.string(),
   createdAt: z.iso.datetime(),
@@ -31,6 +32,7 @@ const reply = z.tuple([
   z.string(),
   z.union([z.literal(0), z.literal(1)]),
   z.array(z.string()),
+  z.array(z.int().positive()),
 ]);
 const errorCodes = z.enum([
   "collision",
@@ -80,6 +82,7 @@ export interface RoomState {
   expiresAt: number;
   locked: boolean;
   members: string[];
+  guestNumbers: Record<string, number>;
 }
 
 export function createRoomStore(
@@ -112,13 +115,19 @@ export function createRoomStore(
         message,
         inserted,
         devices,
+        guestNumbers,
       ] = parsed.data;
+      if (members.length !== guestNumbers.length)
+        throw new Error("Invalid room guest numbering");
       const state: RoomState = {
         roomCode: code,
         hostGuestId,
         expiresAt: Number(expires),
         locked: locked === "1",
         members,
+        guestNumbers: Object.fromEntries(
+          guestNumbers.map((number, index) => [members[index], number]),
+        ),
       };
       return { state, history, message, inserted, devices };
     }

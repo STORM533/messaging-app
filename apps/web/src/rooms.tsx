@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { io, type Socket } from "socket.io-client";
+import {
+  adjectives,
+  animals,
+  uniqueNamesGenerator,
+} from "unique-names-generator";
 import { ApiError, problem, request } from "./api";
 import {
   call,
@@ -15,6 +20,7 @@ interface State {
   roomCode: string;
   hostGuestId: string;
   members: string[];
+  guestNumbers?: Record<string, number>;
   expiresAt: number;
   locked: boolean;
 }
@@ -24,6 +30,7 @@ interface Seat extends State {
 }
 interface RoomMessage extends Message {
   guestId: string;
+  guestNumber?: number;
 }
 const closeText: Record<string, string> = {
   ended: "The host ended this room.",
@@ -265,12 +272,29 @@ function Room({
   const remaining = Math.max(0, Math.ceil((state.expiresAt - clock) / 1000));
   const expiry = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")}`;
   const active = ready && remaining > 0;
-  function label(id: string) {
-    return id === guestId
-      ? "You"
-      : id === state.hostGuestId
-        ? "Host"
-        : `Guest ${id.slice(0, 4)}`;
+  const legacyGuests = [
+    ...new Set(
+      [
+        ...state.members,
+        ...messages
+          .filter((message) => !message.guestNumber)
+          .map((message) => message.guestId),
+      ].filter((id) => !state.guestNumbers?.[id]),
+    ),
+  ].sort();
+
+  function label(id: string, number = state.guestNumbers?.[id]) {
+    if (id === guestId) return "You";
+    if (id === state.hostGuestId) return "Host";
+    const name = uniqueNamesGenerator({
+      dictionaries: [adjectives, animals],
+      separator: " ",
+      style: "capital",
+      seed: id,
+    });
+    return number === undefined
+      ? `${name} · earlier guest ${legacyGuests.indexOf(id) + 1}`
+      : `${name} ${number}`;
   }
 
   async function send(draft: Draft) {
@@ -420,7 +444,7 @@ function Room({
         <Timeline
           messages={messages}
           own={(message) => message.guestId === guestId}
-          author={(message) => label(message.guestId)}
+          author={(message) => label(message.guestId, message.guestNumber)}
         />
         {typing && (
           <p className="subtle" role="status">

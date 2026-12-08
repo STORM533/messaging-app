@@ -42,7 +42,8 @@ Authenticated users can create a direct chat with `POST /chats` using
 a body with `type: "direct"` and a `participantId`. `GET /chats`
 lists the caller's chats. `GET /chats/:id/messages` returns newest-first
 history with an optional `before` message ID and a `limit` up to 100.
-Create a group using `type: "group"`, `name`, and `participantIds`.
+When you receive the first message in a new chat, it appears in the
+conversation list while the Chats screen is open. Create a group using `type: "group"`, `name`, and `participantIds`.
 The group cap is 50 members, including its creator. Only the creator
 can add members with `POST /chats/:id/members` and remove them with
 `DELETE /chats/:id/members/:userId`.
@@ -75,8 +76,9 @@ by code. Both accept an empty request body and return a room-bound
 seat. Connect to the `/room` Socket.IO namespace with the token in
 handshake auth and call `room:join` with `roomCode` to load recent history.
 
-Rooms accept up to five participants, including the host. The host can
-send `room:lock` with `locked`, `room:remove` with `guestId`,
+Rooms accept up to five participants, including the host. Guests see
+readable names that are unique in the room and stay with their seats when
+they reconnect. The host can send `room:lock` with `locked`, `room:remove` with `guestId`,
 `room:extend` with `seconds`, or `room:end`. Each event includes
 `roomCode`. A host who explicitly leaves while others stay does not
 transfer the role. A disconnected participant can reclaim an existing
