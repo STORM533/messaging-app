@@ -15,6 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 SLOTS = ("app", "app-2", "app-3")
+BACKUP_CONTROL = Path("/etc/messaging-app/backup/control")
 PIN = re.compile(r"[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}")
 
 
@@ -60,6 +61,9 @@ class Host:
         self.compose.extend(["-f", str(HERE / "compose.production.yaml")])
         if os.environ.get("ROLLOUT_ATLAS") == "true":
             self.compose.extend(["-f", str(HERE / "compose.atlas.yaml")])
+            if control := backup_control():
+                os.environ["ROLLOUT_BACKUP_CONTROL_DIR"] = str(control)
+                self.compose.extend(["-f", str(HERE / "compose.backup.yaml")])
         if tls_directory := os.environ.get("ROLLOUT_TLS_DIRECTORY"):
             if not Path(tls_directory).is_absolute():
                 raise ValueError("ROLLOUT_TLS_DIRECTORY must be an absolute path")
@@ -114,7 +118,20 @@ class Host:
             self.check(env, SLOTS[0], "socket")
 
 
+def backup_control():
+    if os.environ.get("ROLLOUT_ATLAS") != "true":
+        return None
+    if explicit := os.environ.get("ROLLOUT_BACKUP_CONTROL_DIR"):
+        control = Path(explicit)
+        if not control.is_absolute() or not control.is_dir():
+            raise ValueError("Backup control must be an existing absolute directory")
+        return control
+    return BACKUP_CONTROL if BACKUP_CONTROL.is_dir() else None
+
+
 def operate(args, project, path):
+    if (control := backup_control()) and os.path.lexists(control / "pause"):
+        raise RuntimeError("Resolve the Atlas backup write pause before rolling out")
     host = Host(project)
     if path.exists():
         state = json.loads(path.read_text())

@@ -1,0 +1,19 @@
+[Unit]
+Description=Archive Atlas application data to private Mumbai S3 storage
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/messaging-app/backup/settings.env
+ExecStart=/usr/bin/python3 /opt/messaging-app/infra/deploy/atlas-backup.py run
+ExecStopPost=/usr/bin/python3 /opt/messaging-app/infra/deploy/atlas-backup.py recover
+TimeoutStartSec=5min
+TimeoutStopSec=60s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
