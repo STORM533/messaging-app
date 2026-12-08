@@ -1,0 +1,106 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Daily Atlas archives in private Mumbai S3 storage
+
+Parameters:
+  HostRoleName:
+    Type: String
+    Description: Physical IAM role name of the existing EC2 backup host
+    AllowedPattern: '[A-Za-z0-9_+=,.@-]{1,64}'
+
+Rules:
+  MumbaiOnly:
+    Assertions:
+      - Assert: !Equals [!Ref 'AWS::Region', ap-south-1]
+        AssertDescription: Deploy the archive bucket in ap-south-1.
+
+Resources:
+  ArchiveBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      # Keep this bucket unversioned. Conditional writes protect existing keys,
+      # and expiration permanently removes the archive without retaining versions.
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireDailyArchives
+            Prefix: atlas/
+            Status: Enabled
+            ExpirationInDays: 7
+      Tags:
+        - {Key: project, Value: messaging-app}
+
+  ArchiveBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Bucket: !Ref ArchiveBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: RequireTLS
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt ArchiveBucket.Arn
+              - !Sub '${ArchiveBucket.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+          - Sid: RequireCreateOnlyUpload
+            Effect: Deny
+            Principal: '*'
+            Action: s3:PutObject
+            Resource: !Sub '${ArchiveBucket.Arn}/*'
+            Condition:
+              StringNotEquals:
+                s3:if-none-match: '*'
+          - Sid: RequireS3ManagedEncryption
+            Effect: Deny
+            Principal: '*'
+            Action: s3:PutObject
+            Resource: !Sub '${ArchiveBucket.Arn}/*'
+            Condition:
+              StringNotEquals:
+                s3:x-amz-server-side-encryption: AES256
+
+  HostArchiveWriter:
+    Type: AWS::IAM::RolePolicy
+    DependsOn: ArchiveBucketPolicy
+    Properties:
+      PolicyName: !Ref AWS::StackName
+      RoleName: !Ref HostRoleName
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: s3:PutObject
+            # The runner computes the current UTC date and caps the file at 1 GB.
+            Resource: !Sub '${ArchiveBucket.Arn}/atlas/????-??-??.archive.gz'
+            Condition:
+              StringEqualsIfExists:
+                s3:x-amz-storage-class: STANDARD
+
+# A separate recovery identity needs s3:GetObject on the dated key. The key
+# is predictable, so recovery by date requires only the bucket name and date.
+# Save the output before stack deletion. The host grant is then removed while
+# lifecycle and the bucket policy remain active. S3 rounds the expiration time
+# to the next UTC midnight and removes eligible objects asynchronously. Once
+# the retained bucket is empty, a storage administrator can retire it.
+Outputs:
+  BackupBucketName:
+    Value: !Ref ArchiveBucket
