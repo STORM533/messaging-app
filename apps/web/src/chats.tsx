@@ -6,7 +6,7 @@ import {
   type FormEvent,
 } from "react";
 import { io, type Socket } from "socket.io-client";
-import { problem } from "./api";
+import { ApiError, problem } from "./api";
 import {
   call,
   Composer,
@@ -26,6 +26,8 @@ interface Chat {
   memberProfiles?: Array<{ id: string; displayName: string | null }>;
   createdBy: string;
   unreadCount: number;
+  blocked?: boolean;
+  blockedByMe?: boolean;
 }
 interface ChatMessage extends Message {
   chatId: string;
@@ -163,6 +165,7 @@ export function Chats({ profile }: { profile: Profile }) {
     connection.on("message:new", (message: ChatMessage) => {
       if (message.chatId !== selectedChat.current) refresh();
     });
+    connection.on("chat:availability", refresh);
     connection.on("disconnect", (reason) => {
       if (reason === "io server disconnect") connection.connect();
     });
@@ -330,6 +333,17 @@ export function Chats({ profile }: { profile: Profile }) {
             gateway={gateway}
             profile={profile}
             refresh={refresh}
+            updateBlock={(state) => {
+              refreshVersion.current++;
+              clearTimeout(timer.current);
+              timer.current = undefined;
+              setChats((previous) =>
+                previous?.map((item) =>
+                  item.id === active.id ? { ...item, ...state } : item,
+                ),
+              );
+              refresh();
+            }}
           />
         ) : (
           <div className="empty-state">
@@ -447,11 +461,13 @@ function Conversation({
   gateway,
   profile,
   refresh,
+  updateBlock,
 }: {
   chat: Chat;
   gateway: Socket;
   profile: Profile;
   refresh: () => void;
+  updateBlock: (state: { blocked: boolean; blockedByMe: boolean }) => void;
 }) {
   const anchor = useRef<ChatMessage | undefined>(undefined);
   const observed = useRef<ChatMessage[]>([]);
@@ -465,6 +481,12 @@ function Conversation({
   const [online, setOnline] = useState<Record<string, boolean>>({});
   const { typing, showTyping } = useRemoteTyping();
   const [showPeople, setShowPeople] = useState(false);
+  const [confirmBlock, setConfirmBlock] = useState(false);
+  const [reporting, setReporting] = useState(false);
+  const [reportMessage, setReportMessage] = useState("");
+  const [reason, setReason] = useState("");
+  const [moderating, setModerating] = useState(false);
+  const [moderationStatus, setModerationStatus] = useState("");
   const { id: chatId } = chat;
   const displayName = participantNames(chat, profile);
 
@@ -517,6 +539,7 @@ function Conversation({
           if (active && visible) refresh();
         },
         () => {
+          refresh();
           if (lastRead === latest.id) lastRead = "";
           if (lastDelivered === latest.id) lastDelivered = "";
         },
@@ -556,11 +579,14 @@ function Conversation({
           mark();
         }
       } catch (error) {
+        if (active) refresh();
         if (active)
           setNotice(
-            error instanceof Error
-              ? error.message
-              : "Message history is temporarily unavailable.",
+            error instanceof ApiError
+              ? problem(error)
+              : error instanceof Error
+                ? error.message
+                : "Message history is temporarily unavailable.",
           );
       }
     }
@@ -677,19 +703,74 @@ function Conversation({
       setOlder(history.nextCursor);
     } catch (error) {
       setError(problem(error));
+      refresh();
     }
   }
 
   async function send(draft: Draft) {
     if (!gateway.connected || !connected)
       throw new Error("Wait for the chat to reconnect.");
-    const { serverId } = await call<{ serverId: string }>(
-      gateway,
-      "message:send",
-      { chatId, ...draft },
-    );
+    let serverId: string;
+    try {
+      ({ serverId } = await call<{ serverId: string }>(
+        gateway,
+        "message:send",
+        { chatId, ...draft },
+      ));
+    } catch (error) {
+      refresh();
+      throw error;
+    }
     if (!observed.current.some(({ id }) => id === serverId))
       await synchronize.current?.();
+  }
+
+  async function changeBlock() {
+    if (moderating) return;
+    setModerating(true);
+    setError("");
+    setModerationStatus("");
+    try {
+      const state = await accountRequest<{
+        blocked: boolean;
+        blockedByMe: boolean;
+      }>(`/chats/${chatId}/block`, chat.blockedByMe ? "DELETE" : "POST");
+      updateBlock(state);
+      setConfirmBlock(false);
+      setModerationStatus(
+        state.blockedByMe
+          ? "Blocked. Your message history is still available."
+          : "Unblocked.",
+      );
+    } catch (error) {
+      setError(problem(error));
+      refresh();
+    } finally {
+      setModerating(false);
+    }
+  }
+
+  async function submitReport(event: FormEvent) {
+    event.preventDefault();
+    if (moderating || !reason) return;
+    setModerating(true);
+    setError("");
+    setModerationStatus("");
+    try {
+      await accountRequest(`/chats/${chatId}/reports`, "POST", {
+        reason,
+        ...(reportMessage ? { messageId: reportMessage } : {}),
+      });
+      setReporting(false);
+      setReportMessage("");
+      setReason("");
+      setModerationStatus("Report submitted.");
+    } catch (error) {
+      setError(problem(error));
+      refresh();
+    } finally {
+      setModerating(false);
+    }
   }
 
   function receiptStatus(message: ChatMessage) {
@@ -742,6 +823,53 @@ function Conversation({
               </li>
             ))}
           </ul>
+          <div className="group-controls">
+            {chat.type === "direct" &&
+              (chat.blockedByMe ? (
+                <button
+                  type="button"
+                  onClick={() => void changeBlock()}
+                  disabled={moderating}
+                >
+                  Unblock
+                </button>
+              ) : (
+                <button type="button" onClick={() => setConfirmBlock(true)}>
+                  Block
+                </button>
+              ))}
+            <button
+              type="button"
+              onClick={() => {
+                setReportMessage("");
+                setReporting(true);
+              }}
+            >
+              Report conversation
+            </button>
+            {confirmBlock && (
+              <div>
+                <p>
+                  Block this participant? You can still view your message
+                  history.
+                </p>
+                <button
+                  type="button"
+                  disabled={moderating}
+                  onClick={() => void changeBlock()}
+                >
+                  Confirm block
+                </button>{" "}
+                <button
+                  type="button"
+                  disabled={moderating}
+                  onClick={() => setConfirmBlock(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
           {chat.type === "group" && chat.createdBy === profile.id && (
             <GroupControls
               chat={chat}
@@ -751,6 +879,61 @@ function Conversation({
             />
           )}
         </div>
+      )}
+      {reporting && (
+        <form
+          className="people-panel moderation-report"
+          onSubmit={(event) => void submitReport(event)}
+        >
+          <h2>Report {reportMessage ? "message" : "conversation"}</h2>
+          {reportMessage && (
+            <p>
+              Selected message:{" "}
+              {messages.find((message) => message.id === reportMessage)?.body}
+            </p>
+          )}
+          <label>
+            Reason
+            <select
+              required
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+            >
+              <option value="">Choose a reason</option>
+              <option value="spam">Spam</option>
+              <option value="harassment">Harassment</option>
+              <option value="threats">Threats</option>
+              <option value="other">Other</option>
+            </select>
+          </label>
+          <p>Submit this report for review?</p>
+          <button type="submit" disabled={moderating || !reason}>
+            Submit report
+          </button>{" "}
+          <button
+            type="button"
+            disabled={moderating}
+            onClick={() => {
+              setReporting(false);
+              setReason("");
+              setReportMessage("");
+            }}
+          >
+            Cancel
+          </button>
+        </form>
+      )}
+      {moderationStatus && (
+        <p role="status" className="notice">
+          {moderationStatus}
+        </p>
+      )}
+      {chat.blocked && (
+        <p role="status" className="notice">
+          {chat.blockedByMe
+            ? "You blocked this participant. Unblock to send messages."
+            : "This conversation is unavailable."}
+        </p>
       )}
       {notice && (
         <p role="status" className="notice">
@@ -792,17 +975,33 @@ function Conversation({
         own={(message) => message.senderId === profile.id}
         author={(message) => displayName(message.senderId)}
         status={receiptStatus}
+        action={(message) =>
+          message.senderId !== profile.id && (
+            <button
+              type="button"
+              className="quiet"
+              aria-label={`Report message from ${displayName(message.senderId)} at ${new Date(message.createdAt).toLocaleString()}`}
+              onClick={() => {
+                setReportMessage(message.id);
+                setReason("");
+                setReporting(true);
+              }}
+            >
+              Report message
+            </button>
+          )
+        }
       />
-      {typing && (
+      {typing && !chat.blocked && (
         <p className="subtle" role="status">
           {displayName(typing)} is typing…
         </p>
       )}
       <Composer
-        disabled={!connected}
+        disabled={!connected || !!chat.blocked}
         send={send}
         onTyping={(state) =>
-          gateway.volatile.emit("typing:" + state, { chatId })
+          !chat.blocked && gateway.volatile.emit("typing:" + state, { chatId })
         }
       />
     </>

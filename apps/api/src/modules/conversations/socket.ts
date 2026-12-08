@@ -69,6 +69,7 @@ interface ClientEvents {
 }
 
 interface ServerEvents {
+  "chat:availability": (event: { chatId: string }) => void;
   "message:ack": (ack: MessageAck) => void;
   "message:new": (message: Message) => void;
   "receipt:update": (receipt: Receipt) => void;
@@ -90,6 +91,16 @@ function failure(error: unknown): Failure {
 
 function deliveryRoom(userId: string) {
   return `user:${userId}`;
+}
+
+export function notifyChatAvailability(
+  io: Server,
+  chatId: string,
+  memberIds: string[],
+) {
+  io.of("/chat")
+    .to(memberIds.map(deliveryRoom))
+    .emit("chat:availability", { chatId });
 }
 
 export function attachChatSocket(
@@ -282,7 +293,7 @@ export function attachChatSocket(
         }
         const { chatId } = input.data;
         try {
-          const members = await chats.memberIds(userId, chatId);
+          const members = await chats.memberIds(userId, chatId, true);
           if (!members.length) {
             report(reply, { ok: false, code: "not_found" });
             return;

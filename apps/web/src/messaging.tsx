@@ -53,11 +53,13 @@ export function Timeline<Item extends Message>({
   own,
   author,
   status,
+  action,
 }: {
   messages: Item[];
   own: (message: Item) => boolean;
   author: (message: Item) => string;
   status?: (message: Item) => string;
+  action?: (message: Item) => React.ReactNode;
 }) {
   const tail = useRef<HTMLLIElement>(null);
   const lastId = messages.at(-1)?.id;
@@ -82,6 +84,7 @@ export function Timeline<Item extends Message>({
             </time>
           </div>
           <p>{message.body}</p>
+          {action?.(message)}
           {status && own(message) && (
             <span className="message-status">{status(message)}</span>
           )}
@@ -138,6 +141,9 @@ export function Composer({
     typing.current = false;
   }, []);
   useEffect(() => stopTyping, [stopTyping]);
+  useEffect(() => {
+    if (disabled) stopTyping();
+  }, [disabled, stopTyping]);
 
   function change(next: string) {
     setBody(next);
@@ -193,7 +199,7 @@ export function Composer({
         rows={2}
         value={body}
         onChange={(event) => change(event.target.value)}
-        readOnly={sending}
+        readOnly={sending || disabled}
       />
       <div className="composer-actions">
         <span id={infoId} className={bytes > 2000 ? "notice error" : "subtle"}>

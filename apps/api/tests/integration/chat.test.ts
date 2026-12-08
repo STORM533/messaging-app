@@ -317,6 +317,124 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
           ]);
         });
 
+      const authorized = (token: string) => "Bearer " + token;
+      const blockPath = `/chats/${chatId}/block`;
+      const reportPath = `/chats/${chatId}/reports`;
+      await client
+        .post(blockPath)
+        .set("Authorization", authorized(guest))
+        .expect(401);
+      await client
+        .post(blockPath)
+        .set("Authorization", authorized(outsiderToken))
+        .expect(404);
+      await client
+        .post(`/chats/${groupId}/block`)
+        .set("Authorization", authorized(firstToken))
+        .expect(404);
+      await client
+        .post(blockPath)
+        .set("Authorization", authorized(firstToken))
+        .expect(200, {
+          blocked: true,
+          blockedByMe: true,
+        });
+      await client
+        .get("/chats")
+        .set("Authorization", authorized(secondToken))
+        .expect(200)
+        .expect(({ body }) => {
+          const direct = body.chats.find(
+            (chat: { id: string }) => chat.id === chatId,
+          );
+          expect(direct).toMatchObject({ blocked: true, blockedByMe: false });
+          expect(direct).not.toHaveProperty("blockedBy");
+        });
+      await chatByName(secondToken, "Shared").expect(403, {
+        status: "chat_unavailable",
+      });
+      await chatByName(firstToken, "Shared").expect(403, {
+        status: "chat_unavailable",
+      });
+      const blockedMessage = {
+        chatId,
+        clientMsgId: "after-block",
+        body: "blocked message",
+      };
+      for (const socket of [sender, resumed]) {
+        await expect(
+          socket.timeout(2000).emitWithAck("message:send", blockedMessage),
+        ).resolves.toEqual({
+          ok: false,
+          code: "chat_unavailable",
+        });
+      }
+      expect(await mongo.collection("messages").countDocuments()).toBe(2);
+      await expect(
+        sender.timeout(2000).emitWithAck("message:send", firstInput),
+      ).resolves.toMatchObject({
+        ok: true,
+        serverId: delivered.id,
+      });
+      await client
+        .get(`/chats/${chatId}/messages`)
+        .set("Authorization", authorized(secondToken))
+        .expect(200)
+        .expect(({ body }) => {
+          expect(
+            body.messages.map((message: { id: string }) => message.id),
+          ).toEqual([secondAck.serverId, delivered.id]);
+        });
+
+      await client
+        .post(reportPath)
+        .set("Authorization", authorized(guest))
+        .send({ reason: "spam" })
+        .expect(401);
+      await client
+        .post(reportPath)
+        .set("Authorization", authorized(outsiderToken))
+        .send({ reason: "spam" })
+        .expect(404);
+      await client
+        .post(reportPath)
+        .set("Authorization", authorized(secondToken))
+        .send({ reason: "spam", reporterId: outsider })
+        .expect(400);
+      await client
+        .post(`/chats/${groupId}/reports`)
+        .set("Authorization", authorized(secondToken))
+        .send({ reason: "spam", messageId: delivered.id })
+        .expect(404);
+      const submittedReport = await client
+        .post(reportPath)
+        .set("Authorization", authorized(secondToken))
+        .send({
+          reason: "harassment",
+          messageId: delivered.id,
+        })
+        .expect(201);
+      const reportId = z
+        .object({ id: z.string() })
+        .parse(submittedReport.body).id;
+      const reports = mongo.collection("reports");
+      const storedReport = await reports.findOne({
+        _id: new mongoose.Types.ObjectId(reportId),
+      });
+      expect(storedReport).toMatchObject({
+        chatId: new mongoose.Types.ObjectId(chatId),
+        reporterId: new mongoose.Types.ObjectId(second),
+        reason: "harassment",
+        messageId: new mongoose.Types.ObjectId(delivered.id),
+        createdAt: expect.any(Date),
+      });
+      expect(storedReport).not.toHaveProperty("body");
+      expect(await reports.countDocuments()).toBe(1);
+      await client
+        .get(reportPath)
+        .set("Authorization", authorized(secondToken))
+        .expect(404);
+
       const added = await connect(outsiderToken);
       const groupLive = new Promise<unknown>((resolve) =>
         added.once("message:new", resolve),
@@ -362,6 +480,33 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
         }),
       ).resolves.toMatchObject({ ok: true });
       await expect(stillMember).resolves.toMatchObject({ chatId: groupId });
+      await client
+        .post(blockPath)
+        .set("Authorization", authorized(secondToken))
+        .expect(200, {
+          blocked: true,
+          blockedByMe: true,
+        });
+      await client
+        .delete(blockPath)
+        .set("Authorization", authorized(firstToken))
+        .expect(200, {
+          blocked: true,
+          blockedByMe: false,
+        });
+      await expect(
+        sender.timeout(2000).emitWithAck("message:send", blockedMessage),
+      ).resolves.toEqual({
+        ok: false,
+        code: "chat_unavailable",
+      });
+      await client
+        .delete(blockPath)
+        .set("Authorization", authorized(secondToken))
+        .expect(200, {
+          blocked: false,
+          blockedByMe: false,
+        });
       const barrier = new Promise<unknown>((resolve) =>
         resumed.once("message:new", resolve),
       );

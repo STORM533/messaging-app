@@ -6,7 +6,10 @@ import express, {
 } from "express";
 import type { Metrics } from "./infrastructure/metrics.js";
 import type { RateLimits } from "./infrastructure/rate-limits.js";
-import { registerChatRoutes } from "./modules/conversations/http.js";
+import {
+  registerChatRoutes,
+  type ChatAvailabilityListener,
+} from "./modules/conversations/http.js";
 import type { ChatStore } from "./modules/conversations/chat-store.js";
 import type { AppTokens } from "./modules/auth/tokens.js";
 import { registerRoomRoutes } from "./modules/rooms/http.js";
@@ -26,6 +29,7 @@ interface RequestLog {
 interface AppOptions {
   auth?: AuthOptions;
   chats?: ChatStore;
+  onChatAvailability?: ChatAvailabilityListener;
   rooms?: { store: RoomStore; tokens: AppTokens; origin: string };
   isDraining?: () => boolean;
   limits?: RateLimits;
@@ -58,6 +62,7 @@ const handleError: ErrorRequestHandler = (
 export function createApp({
   auth,
   chats,
+  onChatAvailability,
   rooms,
   isDraining,
   limits,
@@ -131,7 +136,8 @@ export function createApp({
 
   if (auth) {
     registerAuthRoutes(app, auth, limits);
-    if (chats) registerChatRoutes(app, chats, auth.tokens, limits);
+    if (chats)
+      registerChatRoutes(app, chats, auth.tokens, limits, onChatAvailability);
   }
   if (rooms)
     registerRoomRoutes(app, rooms.store, rooms.tokens, rooms.origin, limits);

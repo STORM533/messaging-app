@@ -10,6 +10,7 @@ import { objectId } from "../messages/message-input.js";
 import {
   ChatStoreError,
   maxChatMembers,
+  reportReasons,
   type ChatStore,
 } from "./chat-store.js";
 
@@ -41,7 +42,13 @@ const memberInput = z.union([
   z.strictObject({ displayName: displayNameInput }),
 ]);
 
+const reportInput = z.strictObject({
+  reason: z.enum(reportReasons),
+  messageId: objectId.optional(),
+});
+
 const statusForError = {
+  chat_unavailable: 403,
   not_found: 404,
   invalid_chat: 400,
   invalid_cursor: 400,
@@ -61,11 +68,17 @@ const historyQuery = z.strictObject({
     .default(50),
 });
 
+export type ChatAvailabilityListener = (
+  chatId: string,
+  memberIds: string[],
+) => void;
+
 export function registerChatRoutes(
   app: Express,
   chats: ChatStore,
   tokens: AppTokens,
   limits?: RateLimits,
+  onChatAvailability?: ChatAvailabilityListener,
 ) {
   function withUser(
     handler: (
@@ -133,6 +146,47 @@ export function registerChatRoutes(
     "/chats",
     withUser(async (userId, _request, response) => {
       response.json({ chats: await chats.list(userId) });
+    }),
+  );
+
+  function changeBlock(blocked: boolean) {
+    return withUser(async (userId, request, response) => {
+      const chatId = objectId.safeParse(request.params.id);
+      if (!chatId.success) {
+        response.status(400).json({ status: "invalid_request" });
+        return;
+      }
+      const { state, changed, memberIds } = await chats.setBlocked(
+        userId,
+        chatId.data,
+        blocked,
+      );
+      if (changed) {
+        try {
+          onChatAvailability?.(chatId.data, memberIds);
+        } catch {
+          // The change is durable; clients also fetch current state on reconnect.
+        }
+      }
+      response.json(state);
+    });
+  }
+  app.post("/chats/:id/block", changeBlock(true));
+  app.delete("/chats/:id/block", changeBlock(false));
+
+  app.post(
+    "/chats/:id/reports",
+    withUser(async (userId, request, response) => {
+      const chatId = objectId.safeParse(request.params.id);
+      const input = reportInput.safeParse(request.body);
+      if (!chatId.success || !input.success) {
+        response.status(400).json({ status: "invalid_request" });
+        return;
+      }
+      const { reason, messageId } = input.data;
+      response
+        .status(201)
+        .json(await chats.report(userId, chatId.data, reason, messageId));
     }),
   );
 

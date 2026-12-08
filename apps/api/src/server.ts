@@ -12,7 +12,10 @@ import { createRealtimeServer } from "./infrastructure/websocket/server.js";
 import { googleConfiguration } from "./modules/auth/oidc.js";
 import { createAppTokens } from "./modules/auth/tokens.js";
 import { createChatStore } from "./modules/conversations/chat-store.js";
-import { attachChatSocket } from "./modules/conversations/socket.js";
+import {
+  attachChatSocket,
+  notifyChatAvailability,
+} from "./modules/conversations/socket.js";
 import {
   createActiveRoomCount,
   createRoomStore,
@@ -53,6 +56,9 @@ const app = createApp({
     tokens &&
     chats && {
       chats,
+      onChatAvailability: (chatId, memberIds) => {
+        if (io) notifyChatAvailability(io, chatId, memberIds);
+      },
       auth: {
         callback: auth.google.callback,
         configuration: googleConfiguration(

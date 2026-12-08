@@ -10,7 +10,10 @@ import { createRealtimeFanout } from "../../src/infrastructure/websocket/fanout.
 import { createRealtimeServer } from "../../src/infrastructure/websocket/server.js";
 import { createAppTokens } from "../../src/modules/auth/tokens.js";
 import { createChatStore } from "../../src/modules/conversations/chat-store.js";
-import { attachChatSocket } from "../../src/modules/conversations/socket.js";
+import {
+  attachChatSocket,
+  notifyChatAvailability,
+} from "../../src/modules/conversations/socket.js";
 import { attachRoomSocket } from "../../src/modules/rooms/socket.js";
 import { createRoomStore } from "../../src/modules/rooms/store.js";
 import { mockGoogle } from "./google.js";
@@ -53,6 +56,8 @@ const app = createApp({
   },
   rooms: { origin, store: rooms, tokens },
   chats,
+  onChatAvailability: (chatId, memberIds) =>
+    notifyChatAvailability(io, chatId, memberIds),
   limits,
 });
 app.get("/__e2e/authorize/:account", provider.authorize);
