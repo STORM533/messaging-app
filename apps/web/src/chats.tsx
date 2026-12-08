@@ -23,6 +23,7 @@ interface Chat {
   type: "direct" | "group";
   name: string | null;
   members: string[];
+  memberProfiles?: Array<{ id: string; displayName: string | null }>;
   createdBy: string;
   unreadCount: number;
 }
@@ -43,11 +44,48 @@ interface History {
   receipts: Receipt[];
 }
 
-function title(chat: Chat, profile: Profile) {
-  const others = chat.members.filter((member) => member !== profile.id);
-  return chat.name ?? `Chat with ${others[0]?.slice(-6) ?? "you"}`;
+function participantNames(chat: Chat, profile: Profile) {
+  const profiles = new Map(
+    chat.memberProfiles?.map((member) => [
+      member.id,
+      member.displayName?.trim(),
+    ]),
+  );
+  profiles.set(profile.id, profile.displayName?.trim());
+  const counts = new Map<string, number>();
+  for (const id of chat.members) {
+    const name = profiles.get(id);
+    if (name) {
+      const key = name.toLocaleLowerCase();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  const labels = new Map(
+    chat.members.map((id, index) => {
+      const name = profiles.get(id);
+      const position = index + 1;
+      return [
+        id,
+        id === profile.id
+          ? "You"
+          : !name
+            ? `Participant ${position}`
+            : (counts.get(name.toLocaleLowerCase()) ?? 0) > 1
+              ? `${name} (participant ${position})`
+              : name,
+      ];
+    }),
+  );
+  return (id: string) => labels.get(id) ?? "Former participant";
 }
-const validId = /^[a-f\d]{24}$/i;
+
+function title(chat: Chat, profile: Profile) {
+  const other = chat.members.find((member) => member !== profile.id);
+  return (
+    chat.name ??
+    `Chat with ${other ? participantNames(chat, profile)(other) : "you"}`
+  );
+}
 type ConnectionFailure = Error & { data?: { retryAfter?: number } };
 
 export function Chats({ profile }: { profile: Profile }) {
@@ -314,13 +352,18 @@ function NewChat({ created }: { created: (chat: Chat) => void }) {
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (working) return;
-    const ids = [...new Set(members.trim().split(/[\s,]+/))];
+    const names = group
+      ? members
+          .split("\n")
+          .map((value) => value.trim())
+          .filter(Boolean)
+      : [members.trim()];
     if (
-      ids.some((id) => !validId.test(id)) ||
-      (!group && ids.length !== 1) ||
-      ids.length > 49
+      names.some((value) => !value || value.length > 200) ||
+      !names.length ||
+      names.length > 49
     ) {
-      setError("Enter valid 24-character user IDs.");
+      setError("Enter up to 49 display names, each at most 200 characters.");
       return;
     }
     setWorking(true);
@@ -330,8 +373,8 @@ function NewChat({ created }: { created: (chat: Chat) => void }) {
         "/chats",
         "POST",
         group
-          ? { type: "group", name: name.trim(), participantIds: ids }
-          : { type: "direct", participantId: ids[0] },
+          ? { type: "group", name: name.trim(), participantNames: names }
+          : { type: "direct", participantName: names[0] },
       );
       created({ ...chat, unreadCount: 0 });
     } catch (error) {
@@ -368,13 +411,24 @@ function NewChat({ created }: { created: (chat: Chat) => void }) {
         </label>
       )}
       <label>
-        {group ? "User IDs, separated by commas" : "Recipient user ID"}
-        <input
-          value={members}
-          onChange={(event) => setMembers(event.target.value)}
-          required
-          autoComplete="off"
-        />
+        {group
+          ? "Participant display names, one per line"
+          : "Recipient display name"}
+        {group ? (
+          <textarea
+            value={members}
+            onChange={(event) => setMembers(event.target.value)}
+            required
+          />
+        ) : (
+          <input
+            value={members}
+            onChange={(event) => setMembers(event.target.value)}
+            required
+            maxLength={200}
+            autoComplete="off"
+          />
+        )}
       </label>
       <button type="submit" className="primary" disabled={working}>
         Create chat
@@ -412,8 +466,7 @@ function Conversation({
   const { typing, showTyping } = useRemoteTyping();
   const [showPeople, setShowPeople] = useState(false);
   const { id: chatId } = chat;
-  const displayName = (id: string) =>
-    id === profile.id ? "You" : `Member ${id.slice(-6)}`;
+  const displayName = participantNames(chat, profile);
 
   function absorb(incoming: ChatMessage[], bootstrap = false) {
     observed.current = mergeMessages(observed.current, incoming);
@@ -690,7 +743,12 @@ function Conversation({
             ))}
           </ul>
           {chat.type === "group" && chat.createdBy === profile.id && (
-            <GroupControls chat={chat} profile={profile} refresh={refresh} />
+            <GroupControls
+              chat={chat}
+              profile={profile}
+              refresh={refresh}
+              displayName={displayName}
+            />
           )}
         </div>
       )}
@@ -755,12 +813,14 @@ function GroupControls({
   chat,
   profile,
   refresh,
+  displayName,
 }: {
   chat: Chat;
   profile: Profile;
   refresh: () => void;
+  displayName: (id: string) => string;
 }) {
-  const [userId, setUserId] = useState("");
+  const [name, setName] = useState("");
   const [error, setError] = useState("");
 
   async function change(method: string, id: string) {
@@ -771,9 +831,9 @@ function GroupControls({
           ? `/chats/${chat.id}/members`
           : `/chats/${chat.id}/members/${encodeURIComponent(id)}`,
         method,
-        method === "POST" ? { userId: id } : undefined,
+        method === "POST" ? { displayName: id.trim() } : undefined,
       );
-      setUserId("");
+      setName("");
       refresh();
     } catch (error) {
       setError(problem(error));
@@ -785,17 +845,18 @@ function GroupControls({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          void change("POST", userId);
+          void change("POST", name);
         }}
       >
         <label>
-          Add a member by user ID
+          Add a member by display name
           <input
-            value={userId}
-            onChange={(event) => setUserId(event.target.value)}
+            value={name}
+            maxLength={200}
+            onChange={(event) => setName(event.target.value)}
           />
         </label>
-        <button type="submit" disabled={!validId.test(userId)}>
+        <button type="submit" disabled={!name.trim()}>
           Add member
         </button>
       </form>
@@ -810,7 +871,7 @@ function GroupControls({
               void change("DELETE", id);
             }}
           >
-            Remove member {id.slice(-6)}
+            Remove {displayName(id)}
           </button>
         ))}
       {error && (

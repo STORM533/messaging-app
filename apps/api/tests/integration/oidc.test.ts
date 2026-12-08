@@ -315,10 +315,10 @@ it.runIf(Boolean(redisUrl && mongoUrl))(
       .asPromise();
     try {
       const { client, login, authorize, logs } = fixture(mongo);
-      async function signIn() {
+      async function signIn(name = "Fixture User") {
         const { cookie, destination } = await login();
         const response = await client
-          .get(authorize(destination))
+          .get(authorize(destination, { name }))
           .set("Cookie", cookie.split(";")[0] ?? "")
           .expect(200);
         const body: unknown = response.body;
@@ -348,6 +348,28 @@ it.runIf(Boolean(redisUrl && mongoUrl))(
         .get("/me")
         .set("Authorization", session.authorization)
         .expect(200);
+      expect(profile.body).toMatchObject({
+        id: identity.userId,
+        displayName: "Fixture User",
+      });
+      const rename = () =>
+        client.patch("/me").set("Authorization", session.authorization);
+      await rename()
+        .set("Origin", "http://untrusted.example.test")
+        .send({ displayName: "Alias" })
+        .expect(403);
+      for (const displayName of [" ", "a".repeat(201), "trailing\n"]) {
+        await rename()
+          .set("Origin", origin)
+          .send({ displayName })
+          .expect(400, { status: "invalid_request" });
+      }
+      const renamed = await rename()
+        .set("Origin", origin)
+        .send({ displayName: "  My Name  " })
+        .expect(200);
+      expect(renamed.get("Cache-Control")).toBe("no-store");
+      expect(renamed.body).toEqual({ ...profile.body, displayName: "My Name" });
       expect(logs).toContainEqual(
         expect.objectContaining({
           event: "http_request",
@@ -386,7 +408,21 @@ it.runIf(Boolean(redisUrl && mongoUrl))(
         .set("Authorization", session.authorization)
         .expect(200);
 
-      const logout = await signIn();
+      const logout = await signIn("Updated Google Name");
+      const returning = await client
+        .get("/me")
+        .set("Authorization", logout.authorization)
+        .expect(200);
+      expect(returning.body).toMatchObject({
+        id: identity.userId,
+        displayName: "My Name",
+      });
+      expect(
+        await mongo.collection("users").findOne({ subject: "fixture-user" }),
+      ).toMatchObject({
+        displayName: "Updated Google Name",
+        customDisplayName: "My Name",
+      });
       await client
         .post("/auth/logout")
         .set("Origin", origin)
@@ -419,6 +455,12 @@ it.runIf(Boolean(redisUrl && mongoUrl))(
         await client
           .get("/me")
           .set("Authorization", "Bearer " + guest.token)
+          .expect(401);
+        await client
+          .patch("/me")
+          .set("Origin", origin)
+          .set("Authorization", "Bearer " + guest.token)
+          .send({ displayName: "Guest Edit" })
           .expect(401);
         expect(await mongo.collection("users").countDocuments()).toBe(1);
       } finally {

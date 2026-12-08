@@ -199,6 +199,19 @@ textarea {
 .account {
   margin-left: auto;
 }
+.account form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.3rem;
+  max-width: 100%;
+}
+.account form label {
+  min-width: 0;
+}
+.account form input {
+  max-width: min(100%, 15rem);
+}
 .account-name {
   color: var(--muted);
   font-size: 0.9rem;
@@ -384,6 +397,22 @@ textarea {
 }
 .room-controls button {
   text-align: left;
+}
+.room-countdown {
+  margin: 0.35rem 0 0;
+  color: var(--accent-dark);
+  font-weight: 700;
+}
+.room-countdown .timer {
+  font-size: 1.2rem;
+}
+.room-invite-fallback {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.55rem 0;
+}
+.room-invite-fallback input {
+  width: 100%;
 }
 .timer {
   font-variant-numeric: tabular-nums;

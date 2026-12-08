@@ -66,6 +66,10 @@ export function describeFailure({
     invalid_guest: "That guest has already left.",
     invalid_request: "Check the details and try again.",
     not_found: "You no longer have access to this chat.",
+    recipient_not_found:
+      "No account has that display name. Check the name and try again.",
+    ambiguous_name:
+      "More than one account has that display name. Ask for a more specific display name.",
     unauthorized: "Your access has expired.",
     unavailable: "The service is temporarily unavailable. Try again.",
   };

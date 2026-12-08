@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { problem } from "./api";
 import { Chats } from "./chats";
 import { Rooms } from "./rooms";
 import {
+  accountRequest,
   currentProfile,
   sessionChanges,
   signOut,
@@ -15,19 +16,42 @@ export function App() {
   );
   const [profile, setProfile] = useState<Profile>();
   const [loading, setLoading] = useState(true);
-  const [notice, setNotice] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [logoutState, setLogoutState] = useState<"idle" | "pending" | "failed">(
+    "idle",
+  );
+  const generation = useRef(0);
   const [error, setError] = useState("");
+
+  const showLogin = useCallback(() => {
+    generation.current++;
+    setProfile(undefined);
+    setEditing(false);
+    setName("");
+    setSaving(false);
+    setLoading(false);
+    setMode("chat");
+    setError("");
+  }, []);
 
   useEffect(() => {
     let active = true;
-    const unsubscribe = sessionChanges(() => setProfile(undefined));
+    const initialGeneration = generation.current;
+    const unsubscribe = sessionChanges(() => {
+      showLogin();
+      setLogoutState("idle");
+    });
     void currentProfile()
       .then(
         (value) => {
-          if (active) setProfile(value);
+          if (active && generation.current === initialGeneration)
+            setProfile(value);
         },
         (failure: unknown) => {
-          if (active) setError(problem(failure));
+          if (active && generation.current === initialGeneration)
+            setError(problem(failure));
         },
       )
       .finally(() => {
@@ -37,25 +61,46 @@ export function App() {
       active = false;
       unsubscribe();
     };
-  }, []);
+  }, [showLogin]);
 
   async function logout() {
-    setError("");
+    showLogin();
+    setLogoutState("pending");
+    const version = generation.current;
     try {
       await signOut();
-      setProfile(undefined);
+      if (version === generation.current) setLogoutState("idle");
     } catch (failure) {
-      setError(problem(failure));
+      if (version === generation.current) {
+        setLogoutState("failed");
+        setError("Couldn’t confirm sign-out. " + problem(failure));
+      }
     }
   }
 
-  async function copyId() {
-    if (!profile) return;
+  async function saveName(event: React.FormEvent) {
+    event.preventDefault();
+    if (!profile || saving) return;
+    const value = name.trim();
+    if (!value || value.length > 200) {
+      setError("Enter a display name of up to 200 characters.");
+      return;
+    }
+    const version = generation.current;
+    setSaving(true);
+    setError("");
     try {
-      await navigator.clipboard.writeText(profile.id);
-      setNotice("Your user ID was copied.");
-    } catch {
-      setNotice(`Your user ID is ${profile.id}.`);
+      const updated = await accountRequest<Profile>("/me", "PATCH", {
+        displayName: value,
+      });
+      if (version === generation.current) {
+        setProfile(updated);
+        setEditing(false);
+      }
+    } catch (failure) {
+      if (version === generation.current) setError(problem(failure));
+    } finally {
+      if (version === generation.current) setSaving(false);
     }
   }
 
@@ -87,15 +132,55 @@ export function App() {
             <span className="account-name">
               {profile.displayName ?? profile.email}
             </span>
-            <button
-              type="button"
-              className="quiet"
-              onClick={() => {
-                void copyId();
-              }}
-            >
-              Copy user ID
-            </button>
+            {editing ? (
+              <form
+                onSubmit={(event) => {
+                  void saveName(event);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && !saving) {
+                    setEditing(false);
+                    setError("");
+                  }
+                }}
+              >
+                <label>
+                  Display name
+                  <input
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    maxLength={200}
+                    required
+                    autoFocus
+                  />
+                </label>
+                <button type="submit" disabled={saving}>
+                  Save name
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    setEditing(false);
+                    setError("");
+                  }}
+                >
+                  Cancel
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => {
+                  setName(profile.displayName ?? "");
+                  setError("");
+                  setEditing(true);
+                }}
+              >
+                Change display name
+              </button>
+            )}
             <button
               type="button"
               className="quiet"
@@ -114,11 +199,6 @@ export function App() {
             {error}
           </p>
         )}
-        {notice && (
-          <p role="status" className="notice">
-            {notice}
-          </p>
-        )}
         {mode === "chat" &&
           (profile ? (
             <Chats profile={profile} />
@@ -129,7 +209,17 @@ export function App() {
                 Sign in to start a direct or group conversation and keep your
                 message history.
               </p>
-              {loading ? (
+              {logoutState === "pending" ? (
+                <p role="status">Signing out…</p>
+              ) : logoutState === "failed" ? (
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => void logout()}
+                >
+                  Retry sign out
+                </button>
+              ) : loading ? (
                 <p role="status">Checking your session…</p>
               ) : (
                 <a className="primary" href="/auth/login">

@@ -39,23 +39,30 @@ Redis, and active adapter connections when WebSockets are enabled. Use
 and keep its MongoDB volume. To enable local sign-in, follow the
 [Google configuration instructions](docs/configuration.md#google-sign-in).
 
-Use **Chats** to sign in, copy your user ID, and open a direct or group
-conversation using participants' user IDs. Use **Guest rooms** to create
-a temporary room or join with an eight-character code. Configure
+Use **Chats** to sign in and open a conversation using the recipient’s
+exact display name, or enter one display name per line for a group. Use
+**Change display name** in the account controls to update your name. If
+a name matches multiple accounts, ask the recipient for a more specific
+name. Use **Guest rooms** to create a temporary room or join with an
+eight-character code. Configure
 `APP_ORIGIN` and `APP_JWT_KEY` for guest-only use. The host can copy a
-shareable room link from the open room.
+shareable room link from the open room. Guests can open the link and select
+**Join room**. The room shows the remaining time for every participant.
 
 ## Persistent chat
 
 Authenticated users can create a direct chat with `POST /chats` using
-a body with `type: "direct"` and a `participantId`. `GET /chats`
-lists the caller's chats. `GET /chats/:id/messages` returns newest-first
+`type: "direct"` and `participantName`. `GET /chats` lists the caller’s
+chats and supplies the display names of their members. `GET /chats/:id/messages` returns newest-first
 history with an optional `before` message ID and a `limit` up to 100.
 When you receive the first message in a new chat, it appears in the
-conversation list while the Chats screen is open. Create a group using `type: "group"`, `name`, and `participantIds`.
-The group cap is 50 members, including its creator. Only the creator
-can add members with `POST /chats/:id/members` and remove them with
-`DELETE /chats/:id/members/:userId`.
+conversation list while the Chats screen is open. Create a group using
+`type: "group"`, `name`, and `participantNames`. The group cap is 50
+members, including its creator. Only the creator can add members with
+`POST /chats/:id/members` and `displayName`. Existing integrations can
+still supply `participantId`, `participantIds`, or `userId` to those
+endpoints. Member removal continues to use `DELETE /chats/:id/members/:userId`.
+Edit your own display name with `PATCH /me` and `displayName`.
 
 Socket.IO clients connect to the `/chat` namespace over WebSocket with
 an app access token in the handshake. Send `message:send` with

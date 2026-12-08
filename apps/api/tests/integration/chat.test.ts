@@ -58,7 +58,15 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
       const [first, second, outsider] = users.map((id) => id.toHexString());
       if (!first || !second || !outsider)
         throw new Error("Expected fixture users");
-      await mongo.collection("users").insertMany(users.map((_id) => ({ _id })));
+      await mongo.collection("users").insertMany(
+        users.map((_id, index) => ({
+          _id,
+          issuer: "https://accounts.google.com",
+          subject: "fixture-" + index,
+          displayName: index === 2 ? "Former Name" : "Shared",
+          ...(index === 2 && { customDisplayName: "Third" }),
+        })),
+      );
       const [firstToken, secondToken, outsiderToken] = await Promise.all(
         [first, second, outsider].map((userId) =>
           tokens.issueAccess({ userId, familyId: randomUUID() }),
@@ -114,6 +122,22 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
         .expect(200);
       const parsed = z.object({ id: z.string() }).parse(created.body);
       const chatId = parsed.id;
+      const chatByName = (token: string, participantName: string) =>
+        client
+          .post("/chats")
+          .set("Authorization", "Bearer " + token)
+          .send({ type: "direct", participantName });
+      await chatByName(outsiderToken, "sHaReD").expect(409, {
+        status: "ambiguous_name",
+      });
+      await chatByName(firstToken, "Former Name").expect(404, {
+        status: "recipient_not_found",
+      });
+      const resolved = await chatByName(firstToken, "SHARED").expect(200);
+      expect(resolved.body).toEqual(created.body);
+      expect(resolved.body.memberProfiles).toEqual(
+        [first, second].sort().map((id) => ({ id, displayName: "Shared" })),
+      );
       await client
         .get("/chats")
         .set("Authorization", "Bearer " + secondToken)
@@ -271,20 +295,27 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
         .send({
           type: "group",
           name: "Fixture group",
-          participantIds: [second],
+          participantNames: ["Shared"],
         })
         .expect(200);
       const groupId = z.object({ id: z.string() }).parse(groupResponse.body).id;
       await client
         .post(`/chats/${groupId}/members`)
         .set("Authorization", "Bearer " + secondToken)
-        .send({ userId: outsider })
-        .expect(404);
+        .send({ displayName: "Missing Name" })
+        .expect(404, { status: "not_found" });
       await client
         .post(`/chats/${groupId}/members`)
         .set("Authorization", "Bearer " + firstToken)
-        .send({ userId: outsider })
-        .expect(200);
+        .send({ displayName: "Third" })
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body.memberProfiles).toEqual([
+            { id: first, displayName: "Shared" },
+            { id: second, displayName: "Shared" },
+            { id: outsider, displayName: "Third" },
+          ]);
+        });
 
       const added = await connect(outsiderToken);
       const groupLive = new Promise<unknown>((resolve) =>
