@@ -12,6 +12,7 @@ compose_checksum=$2
 secret_arn=$3
 hostname=$4
 registry=$5
+owner_ssh_key=${7:-}
 test "$(id -u)" = 0
 test "$(uname -m)" = x86_64
 [[ $compose_version =~ ^[1-9][0-9]?\.[0-9]{1,2}\.[0-9]{1,2}$ ]]
@@ -34,6 +35,38 @@ ssh_listeners=$(ss -H -ltn 'sport = :22')
 [[ -z $ssh_listeners ]]
 phase expiry-check
 systemctl is-active --quiet messaging-expiry.timer
+
+if [[ -n $owner_ssh_key ]]; then
+  phase owner-ssh
+  printf '%s\n' "$owner_ssh_key" > /etc/ssh/messaging-owner-authorized-keys
+  ssh-keygen -lf /etc/ssh/messaging-owner-authorized-keys >/dev/null
+  chmod 0644 /etc/ssh/messaging-owner-authorized-keys
+  cat > /etc/ssh/sshd_config.d/00-messaging-owner.conf <<'SSH'
+AddressFamily inet
+ListenAddress 127.0.0.1
+AllowUsers ec2-user
+AuthenticationMethods publickey
+AuthorizedKeysFile /etc/ssh/messaging-owner-authorized-keys
+AuthorizedKeysCommand none
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+DisableForwarding yes
+SSH
+  ssh-keygen -A
+  sshd -t
+  effective=$(sshd -T)
+  for setting in 'listenaddress 127.0.0.1:22' 'passwordauthentication no' \
+    'kbdinteractiveauthentication no' 'permitrootlogin no' 'authenticationmethods publickey' \
+    'authorizedkeyscommand none' 'authorizedkeysfile /etc/ssh/messaging-owner-authorized-keys' \
+    'allowusers ec2-user' 'disableforwarding yes'; do
+    grep -Fxq "$setting" <<< "$effective"
+  done
+  [[ $(awk '$1 == "listenaddress" { print $2 }' <<< "$effective") == '127.0.0.1:22' ]]
+  systemctl unmask sshd.service
+  systemctl enable --now sshd.service
+  [[ $(ss -H -ltn 'sport = :22' | awk '{print $4}') == '127.0.0.1:22' ]]
+fi
 
 phase docker-start
 systemctl enable --now docker

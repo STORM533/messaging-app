@@ -37,7 +37,7 @@ dig +short A "$SRV_TARGET"
 
 Verify the complete set belongs to the selected cluster. Set `AtlasPort` to the common TCP port in the SRV answers and `AtlasNodeCidr1`, `AtlasNodeCidr2` and `AtlasNodeCidr3` to the distinct destination IPv4 /32s. Leave unused optional entries blank. This template covers up to three distinct IPv4s with one service port above 1023. If the answers exceed that shape, review the template before launch. Recheck DNS before rollout and after a connection failure. If Atlas rotates a destination, update the affected rule and remove the stale address. The instance also needs VPC DNS access for SRV, TXT and A lookups.
 
-Outbound TCP 443 reaches SSM, Secrets Manager, CloudFormation, ECR, package registries, GitHub and the ACME issuer. Their changing public addresses allow other HTTPS destinations on this port. The demo's Trivy exception for AVD-AWS-0104 covers this single HTTPS rule through 2026-12-13. Atlas traffic uses the separately pinned /32 rules.
+Outbound TCP 443 reaches SSM, Secrets Manager, CloudFormation, ECR, package registries, GitHub and the ACME issuer. Their changing public addresses allow other HTTPS destinations on this port. The Trivy exception for AVD-AWS-0104 covers this single HTTPS rule through 2027-03-08. Atlas traffic uses the separately pinned /32 rules.
 
 ## Create and verify
 
@@ -108,3 +108,19 @@ screens after sign-in. [DuckDNS update API](https://www.duckdns.org/spec.jsp)
 
 3. Clear the dedicated DuckDNS address if it still points at the demo instance. Verify termination, root volume deletion, IPv4 release, and removal of dedicated ECR and IAM resources. Resolve any DELETE_FAILED resources. Remove the Atlas IP Access List entry and revoke the demo database user. Atlas data survives stack deletion. Apply the owner's retention or disposal decision to the demo database and cluster. Retire the runtime secret, Google configuration, certificates and workflow bindings through their owners' procedures.
 4. Check delayed billing and record final cost. The systemd timer requests instance termination at expiry. The operator remains responsible for stack and Atlas cleanup if the timer runs or the host is stopped.
+
+## Longer-running deployment on the Free plan
+
+Use the same Mumbai template with `BudgetConfirmation=owner-verified-free-plan-deadline` after the owner approves the deployment. Verify the Free plan is active, read its expiration and remaining credits, and compare them to expected use. Choose `ExpiresAtUtc` no later than 90 days from launch and early enough to complete cleanup before the account plan ends. Keep periodic credit and certificate-expiration checks on the operator's calendar. The host automatically requests termination at the chosen deadline. Its stack, public IP, runtime secret, registry and access bindings still need operator cleanup. [AWS Free plan terms](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html)
+
+Set `PublicHostname` and keep `AllowHttpChallenge=false`. CloudFormation associates one Elastic IP after bootstrap. Confirm the instance and the stack output show the same IPv4 before setting DNS or the exact Atlas `/32`. Use an Atlas entry named for this deployment and arrange its removal before releasing the address. Issue the certificate via DNS-01 from a trusted operator machine. Keep the DNS token on that machine. Verify the certificate covers the hostname and lasts through the rollout window, or plan to renew it before expiry. TCP 443 is the only public listener. [DuckDNS TXT API](https://www.duckdns.org/spec.jsp) · [Let's Encrypt challenge types](https://letsencrypt.org/docs/challenge-types/) · [Atlas IP access list](https://www.mongodb.com/docs/atlas/security/ip-access-list/)
+
+Set `OwnerSshPublicKey` to the `ssh-rsa` type and key data from the owner's public key file. Keep the private PEM on the owner's workstation. Bootstrap binds key-only SSH to `127.0.0.1:22` and disables password, root and SSH forwarding. Obtain the host fingerprint through an authorized SSM session, then verify it on first SSH connection. The operator needs the AWS CLI, Session Manager plugin and permission scoped to the instance and `AWS-StartSSHSession` document.
+
+```sh
+ssh -i "$OWNER_SSH_PEM" -o IdentitiesOnly=yes \
+  -o 'ProxyCommand=aws ssm start-session --region ap-south-1 --target %h --document-name AWS-StartSSHSession --parameters portNumber=%p' \
+  "ec2-user@$INSTANCE_ID"
+```
+
+Verify public TCP 22 and 80 are closed, then verify Google sign-in, chat, guest WSS and the private metrics feeds. Use the [monitoring runbook](../../docs/monitoring.md) for the owner-side dashboard. A standard SSM session remains available separately for administration. [AWS SSH over Session Manager](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-getting-started-enable-ssh-connections.html)
