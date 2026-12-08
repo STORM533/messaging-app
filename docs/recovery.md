@@ -64,6 +64,9 @@ network access entry and the host's outbound Atlas addresses if the cluster
 hostname or node addresses change. Confirm readiness on all three API
 replicas after the switch. [AWS Atlas networking](../infra/aws/demo-host.md#verify-atlas-egress)
 
+The [Mumbai backup runbook](../infra/aws/atlas-backup.md) covers daily S3 archives,
+operator verification and the maintenance window.
+
 ## Recover Redis
 
 Check internal readiness and the Redis status in Grafana. Bring Redis
