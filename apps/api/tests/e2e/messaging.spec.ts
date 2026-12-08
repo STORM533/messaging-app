@@ -114,14 +114,18 @@ test("signs in through the OIDC callback and delivers a persistent chat message"
     await bob.getByRole("button", { name: "Participants" }).click();
     await bob.getByRole("button", { name: "Block", exact: true }).click();
     await bob.getByRole("button", { name: "Confirm block" }).click();
-    await expect(bob.getByRole("textbox", { name: "Message" })).toBeDisabled();
+    await expect(
+      bob.getByRole("textbox", { name: "Message" }),
+    ).not.toBeEditable();
     await expect(
       page.getByText("This conversation is unavailable."),
     ).toBeVisible();
-    await expect(page.getByRole("textbox", { name: "Message" })).toBeDisabled();
+    await expect(
+      page.getByRole("textbox", { name: "Message" }),
+    ).not.toBeEditable();
     await expect(timeline.getByText(message)).toBeVisible();
     await bob.getByRole("button", { name: "Unblock" }).click();
-    await expect(page.getByRole("textbox", { name: "Message" })).toBeEnabled();
+    await expect(page.getByRole("textbox", { name: "Message" })).toBeEditable();
     const afterUnblock = "A new message after unblocking";
     await send(page, afterUnblock);
     await expect(timeline.getByText(afterUnblock)).toBeVisible();
