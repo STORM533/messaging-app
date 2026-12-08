@@ -12,6 +12,7 @@ import re
 import resource
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -122,7 +123,10 @@ def publish_pause(generation):
 def stop_dump():
     ids = capture("docker", "ps", "-aq", "--filter", f"name=^/{DUMP_NAME}$")
     if ids:
-        capture("docker", "rm", "-f", DUMP_NAME)
+        # A --rm container can finish itself between these two commands.
+        subprocess.run(
+            ["docker", "rm", "-f", DUMP_NAME], capture_output=True, timeout=10,
+        )
         if capture("docker", "ps", "-aq", "--filter", f"name=^/{DUMP_NAME}$"):
             raise RuntimeError("Backup container is still present")
 
@@ -141,8 +145,10 @@ def preflight():
     bucket = os.environ["BACKUP_BUCKET"]
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", bucket):
         raise RuntimeError("Invalid backup bucket")
-    if CREDENTIAL.stat().st_mode & 0o077 or not CREDENTIAL.is_file():
-        raise RuntimeError("Atlas tools configuration must be private")
+    credential = CREDENTIAL.lstat()
+    if (not stat.S_ISREG(credential.st_mode) or credential.st_uid != 0
+            or credential.st_mode & 0o077):
+        raise RuntimeError("Atlas tools configuration must be a root-owned private file")
     uri = urlsplit(json.loads(CREDENTIAL.read_text())["uri"])
     if uri.scheme != "mongodb+srv" or not uri.hostname or not uri.hostname.endswith(".mongodb.net"):
         raise RuntimeError("Atlas tools configuration must address an Atlas SRV cluster")
