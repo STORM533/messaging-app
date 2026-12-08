@@ -100,6 +100,31 @@ test("signs in through the OIDC callback and delivers a persistent chat message"
     await expect(
       bob.getByRole("textbox", { name: "Message" }),
     ).toBeInViewport();
+
+    const logout = Promise.withResolvers<void>();
+    await bob.route("**/auth/logout", async (route) => {
+      await logout.promise;
+      await route.continue();
+    });
+    const revoked = bob.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/auth/logout",
+    );
+    try {
+      await bob.getByRole("button", { name: "Sign out" }).click();
+      await expect(
+        bob.getByRole("heading", { name: "Chats", exact: true }),
+      ).toBeVisible();
+      await expect(bob.getByRole("textbox", { name: "Message" })).toHaveCount(
+        0,
+      );
+    } finally {
+      logout.resolve();
+    }
+    expect((await revoked).status()).toBe(204);
+    await bob.reload();
+    await expect(
+      bob.getByRole("link", { name: "Continue with Google" }),
+    ).toBeVisible();
   } finally {
     await peer.close();
   }
@@ -123,8 +148,19 @@ test("creates, joins, messages and expires a temporary guest room", async ({
     await expect(heading).toBeVisible();
     const code = (await heading.innerText()).slice(5);
 
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.getByRole("button", { name: "Copy invite" }).click();
+    const copied = page.getByText("Invite link copied.", { exact: true });
+    await expect(copied).toBeVisible();
+    const invite = await page.evaluate(() => navigator.clipboard.readText());
+    const address = new URL(invite);
+    expect(address.origin).toBe(new URL(baseURL).origin);
+    expect(address.searchParams.get("room")).toBe(code);
+
     const guest = await peer.newPage();
-    await guest.goto("/?room=" + code);
+    await guest.goto(invite);
     await expect(guest.getByRole("textbox", { name: "Room code" })).toHaveValue(
       code,
     );
@@ -135,6 +171,10 @@ test("creates, joins, messages and expires a temporary guest room", async ({
     await expect(
       guest.getByRole("textbox", { name: "Message" }),
     ).toBeInViewport();
+
+    const timer = guest.getByRole("timer", { name: "Time remaining" });
+    await expect(timer).toHaveText(/^\d+:\d{2}$/);
+    const timeAtJoin = await timer.innerText();
 
     const guestControl = page.getByRole("button", {
       name: /^Remove .+ 2$/,
@@ -154,6 +194,8 @@ test("creates, joins, messages and expires a temporary guest room", async ({
     await expect(
       guest.getByRole("log", { name: "Messages" }).getByText(message),
     ).toBeVisible();
+    await expect(timer).not.toHaveText(timeAtJoin);
+    await expect(copied).toHaveCount(0, { timeout: 6_500 });
     await expect(
       guest.getByText("This room has expired or closed."),
     ).toBeVisible({ timeout: 15_000 });
