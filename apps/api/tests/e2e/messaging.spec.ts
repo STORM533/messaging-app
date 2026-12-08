@@ -43,32 +43,34 @@ test("signs in through the OIDC callback and delivers a persistent chat message"
   baseURL,
 }) => {
   if (!baseURL) throw new Error("Playwright baseURL is required");
-  const peer = await browser.newContext({
-    baseURL,
-    permissions: ["clipboard-read", "clipboard-write"],
-  });
+  const peer = await browser.newContext({ baseURL });
   try {
     const bob = await peer.newPage();
     await signIn(bob, "bob", baseURL);
     await expect(bob.getByText("No conversations yet.")).toBeVisible();
-    await bob.getByRole("button", { name: "Copy user ID" }).click();
-    await expect(bob.getByText("Your user ID was copied.")).toBeVisible();
-    const recipient = await bob.evaluate(() => navigator.clipboard.readText());
-    expect(recipient).toMatch(/^[a-f0-9]{24}$/);
+    const recipient = "Bob Messaging Fixture";
+    await bob.getByRole("button", { name: "Change display name" }).click();
+    await bob
+      .getByRole("textbox", { name: "Display name", exact: true })
+      .fill(recipient);
+    await bob.getByRole("button", { name: "Save name" }).click();
+    await expect(bob.getByText(recipient, { exact: true })).toBeVisible();
+    await bob.reload();
+    await expect(bob.getByText(recipient, { exact: true })).toBeVisible();
 
     await signIn(page, "alice", baseURL);
     await page.getByRole("button", { name: "New chat" }).click();
     await page
-      .getByRole("textbox", { name: "Recipient user ID" })
-      .fill(recipient);
+      .getByRole("textbox", { name: "Recipient display name" })
+      .fill(recipient.toUpperCase());
     await page.getByRole("button", { name: "Create chat" }).click();
     await expect(
-      page.getByRole("heading", { name: `Chat with ${recipient.slice(-6)}` }),
+      page.getByRole("heading", { name: recipient, exact: false }),
     ).toBeVisible();
 
     const message = "A persistent browser message";
     await send(page, message);
-    const bobChat = bob.getByRole("button", { name: /^Chat with [a-f0-9]{6}/ });
+    const bobChat = bob.getByRole("button", { name: /Alice Fixture/ });
     await expect(bobChat.getByLabel("1 unread")).toBeVisible();
     await bobChat.click();
     const timeline = bob.getByRole("log", { name: "Messages" });
@@ -91,7 +93,7 @@ test("signs in through the OIDC callback and delivers a persistent chat message"
     await expect(drawer).toBeFocused();
     await expect(drawer).toHaveAttribute("aria-expanded", "false");
     await drawer.press("Enter");
-    await bob.getByRole("button", { name: /^Chat with [a-f0-9]{6}/ }).click();
+    await bob.getByRole("button", { name: /Alice Fixture/ }).click();
     await expect(
       bob.getByRole("log", { name: "Messages" }).getByText(message),
     ).toHaveCount(1);
