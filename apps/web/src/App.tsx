@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { problem } from "./api";
 import { Chats } from "./chats";
 import { Rooms } from "./rooms";
@@ -19,16 +19,29 @@ export function App() {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
+  const [logoutState, setLogoutState] = useState<"idle" | "pending" | "failed">(
+    "idle",
+  );
   const generation = useRef(0);
   const [error, setError] = useState("");
+
+  const showLogin = useCallback(() => {
+    generation.current++;
+    setProfile(undefined);
+    setEditing(false);
+    setName("");
+    setSaving(false);
+    setLoading(false);
+    setMode("chat");
+    setError("");
+  }, []);
 
   useEffect(() => {
     let active = true;
     const initialGeneration = generation.current;
     const unsubscribe = sessionChanges(() => {
-      generation.current++;
-      setProfile(undefined);
-      setEditing(false);
+      showLogin();
+      setLogoutState("idle");
     });
     void currentProfile()
       .then(
@@ -37,7 +50,8 @@ export function App() {
             setProfile(value);
         },
         (failure: unknown) => {
-          if (active) setError(problem(failure));
+          if (active && generation.current === initialGeneration)
+            setError(problem(failure));
         },
       )
       .finally(() => {
@@ -47,17 +61,20 @@ export function App() {
       active = false;
       unsubscribe();
     };
-  }, []);
+  }, [showLogin]);
 
   async function logout() {
-    setError("");
-    generation.current++;
-    setEditing(false);
+    showLogin();
+    setLogoutState("pending");
+    const version = generation.current;
     try {
       await signOut();
-      setProfile(undefined);
+      if (version === generation.current) setLogoutState("idle");
     } catch (failure) {
-      setError(problem(failure));
+      if (version === generation.current) {
+        setLogoutState("failed");
+        setError("Couldn’t confirm sign-out. " + problem(failure));
+      }
     }
   }
 
@@ -83,7 +100,7 @@ export function App() {
     } catch (failure) {
       if (version === generation.current) setError(problem(failure));
     } finally {
-      setSaving(false);
+      if (version === generation.current) setSaving(false);
     }
   }
 
@@ -192,7 +209,17 @@ export function App() {
                 Sign in to start a direct or group conversation and keep your
                 message history.
               </p>
-              {loading ? (
+              {logoutState === "pending" ? (
+                <p role="status">Signing out…</p>
+              ) : logoutState === "failed" ? (
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => void logout()}
+                >
+                  Retry sign out
+                </button>
+              ) : loading ? (
                 <p role="status">Checking your session…</p>
               ) : (
                 <a className="primary" href="/auth/login">
