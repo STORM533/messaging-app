@@ -1,9 +1,9 @@
 # Datastore recovery
 
-MongoDB stores the durable account, session, chat, and receipt data. The
-single-member replica set enables transactions and needs an independent
-backup. Redis is configured for ephemeral data. A full Redis restart
-removes rooms, room histories, presence, and rate-limit counters.
+MongoDB stores account, session, chat, receipt, and moderation data. The
+local single-member replica set enables transactions and needs an
+independent backup. A full Redis restart removes ephemeral rooms, room
+histories, presence, and rate-limit counters.
 
 ## Verify a MongoDB backup
 
@@ -19,25 +19,40 @@ test -s messaging-app.archive.gz
 ```
 
 Store the archive in approved encrypted backup storage with access
-restricted to operators. It contains account and chat data.
+restricted to operators. It contains account, chat, and moderation data.
 
-Restore to an empty verification database in a disposable Compose
-project. Set `COMPOSE_PROJECT_NAME` and `MESSAGING_PORT` for that separate
-project before starting its MongoDB replica set.
+Restore to an empty verification database in a separate, disposable
+Compose project. From the repository root, set `COMPOSE_PROJECT_NAME`
+to a fresh project name. Start its replica set and wait until it can
+accept writes before restoring.
 
 ```sh
-docker compose up -d mongo-init
-docker compose exec -T mongo mongorestore --archive --gzip --stopOnError \
-  --nsInclude='messaging_app.*' --nsFrom='messaging_app.*' --nsTo='restored.*' \
-  < messaging-app.archive.gz
-docker compose exec -T mongo mongosh --quiet --norc restored \
-  --eval 'db.getCollectionNames().sort().forEach(name => print(name, db[name].countDocuments({})))'
+docker compose run --rm mongo-init
+for attempt in $(seq 1 20); do
+  if docker compose exec -T mongo mongosh --quiet --norc \
+    --eval 'quit(db.hello().isWritablePrimary ? 0 : 1)'; then
+    break
+  fi
+  sleep 1
+done
+if docker compose exec -T mongo mongosh --quiet --norc \
+  --eval 'quit(db.hello().isWritablePrimary ? 0 : 1)'; then
+  docker compose exec -T mongo mongorestore --archive --gzip --stopOnError \
+    --nsInclude='messaging_app.*' --nsFrom='messaging_app.*' --nsTo='restored.*' \
+    < messaging-app.archive.gz &&
+  docker compose exec -T mongo mongosh --quiet --norc restored \
+    --eval 'db.getCollectionNames().sort().forEach(name => print(name, db[name].countDocuments({})))'
+else
+  printf '%s\n' 'MongoDB did not become writable. Check the replica set before restoring.' >&2
+fi
 ```
 
 Compare the restored collection counts, indexes, and selected message IDs
-with the backup record. For a real failover, restore to replacement storage
-first and verify it before repointing the app and resuming writes. Keep the
-archive and verified old storage until the incident is closed.
+with the backup record. Check that direct-chat blocks were kept and that
+a sampled report still points to its original message. For a real
+failover, verify replacement storage before repointing the application
+and resuming writes. Keep the archive and verified old storage until the
+incident is closed.
 
 ## Recover the hosted Atlas deployment
 
