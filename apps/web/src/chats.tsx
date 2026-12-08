@@ -44,17 +44,46 @@ interface History {
   receipts: Receipt[];
 }
 
-function title(chat: Chat, profile: Profile) {
-  const others = chat.members.filter((member) => member !== profile.id);
-  return (
-    chat.name ?? `Chat with ${others[0] ? memberName(chat, others[0]) : "you"}`
+function participantNames(chat: Chat, profile: Profile) {
+  const profiles = new Map(
+    chat.memberProfiles?.map((member) => [
+      member.id,
+      member.displayName?.trim(),
+    ]),
   );
+  profiles.set(profile.id, profile.displayName?.trim());
+  const counts = new Map<string, number>();
+  for (const id of chat.members) {
+    const name = profiles.get(id);
+    if (name) {
+      const key = name.toLocaleLowerCase();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  const labels = new Map(
+    chat.members.map((id, index) => {
+      const name = profiles.get(id);
+      const position = index + 1;
+      return [
+        id,
+        id === profile.id
+          ? "You"
+          : !name
+            ? `Participant ${position}`
+            : (counts.get(name.toLocaleLowerCase()) ?? 0) > 1
+              ? `${name} (participant ${position})`
+              : name,
+      ];
+    }),
+  );
+  return (id: string) => labels.get(id) ?? "Former participant";
 }
-function memberName(chat: Chat, id: string) {
+
+function title(chat: Chat, profile: Profile) {
+  const other = chat.members.find((member) => member !== profile.id);
   return (
-    chat.memberProfiles
-      ?.find((member) => member.id === id)
-      ?.displayName?.trim() || "Member"
+    chat.name ??
+    `Chat with ${other ? participantNames(chat, profile)(other) : "you"}`
   );
 }
 type ConnectionFailure = Error & { data?: { retryAfter?: number } };
@@ -437,8 +466,7 @@ function Conversation({
   const { typing, showTyping } = useRemoteTyping();
   const [showPeople, setShowPeople] = useState(false);
   const { id: chatId } = chat;
-  const displayName = (id: string) =>
-    id === profile.id ? "You" : memberName(chat, id);
+  const displayName = participantNames(chat, profile);
 
   function absorb(incoming: ChatMessage[], bootstrap = false) {
     observed.current = mergeMessages(observed.current, incoming);
@@ -715,7 +743,12 @@ function Conversation({
             ))}
           </ul>
           {chat.type === "group" && chat.createdBy === profile.id && (
-            <GroupControls chat={chat} profile={profile} refresh={refresh} />
+            <GroupControls
+              chat={chat}
+              profile={profile}
+              refresh={refresh}
+              displayName={displayName}
+            />
           )}
         </div>
       )}
@@ -780,10 +813,12 @@ function GroupControls({
   chat,
   profile,
   refresh,
+  displayName,
 }: {
   chat: Chat;
   profile: Profile;
   refresh: () => void;
+  displayName: (id: string) => string;
 }) {
   const [name, setName] = useState("");
   const [error, setError] = useState("");
@@ -832,35 +867,13 @@ function GroupControls({
             key={id}
             type="button"
             className="quiet"
-            disabled={
-              chat.members.filter(
-                (other) =>
-                  memberName(chat, other).toLocaleLowerCase() ===
-                  memberName(chat, id).toLocaleLowerCase(),
-              ).length > 1 || memberName(chat, id) === "Member"
-            }
             onClick={() => {
               void change("DELETE", id);
             }}
           >
-            Remove {memberName(chat, id)}
+            Remove {displayName(id)}
           </button>
         ))}
-      {chat.members.some(
-        (id) =>
-          id !== profile.id &&
-          (memberName(chat, id) === "Member" ||
-            chat.members.filter(
-              (other) =>
-                memberName(chat, other).toLocaleLowerCase() ===
-                memberName(chat, id).toLocaleLowerCase(),
-            ).length > 1),
-      ) && (
-        <p className="subtle">
-          Members with missing or matching names cannot be removed until their
-          names are distinct.
-        </p>
-      )}
       {error && (
         <p role="alert" className="notice error">
           {error}
