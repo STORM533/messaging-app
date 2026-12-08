@@ -343,7 +343,7 @@ export function attachChatSocket(
         if (!inserted) return;
 
         try {
-          const memberIds = await chats.memberIds(userId, message.chatId, true);
+          const memberIds = await chats.memberIds(userId, message.chatId);
           if (memberIds.length) {
             namespace
               .to(memberIds.map(deliveryRoom))
