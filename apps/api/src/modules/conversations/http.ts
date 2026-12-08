@@ -5,6 +5,7 @@ import {
   type RateLimits,
 } from "../../infrastructure/rate-limits.js";
 import { readUserBearer, type AppTokens } from "../auth/tokens.js";
+import { displayNameInput } from "../auth/users.js";
 import { objectId } from "../messages/message-input.js";
 import {
   ChatStoreError,
@@ -12,19 +13,33 @@ import {
   type ChatStore,
 } from "./chat-store.js";
 
-const createInput = z.discriminatedUnion("type", [
+const group = z.strictObject({
+  type: z.literal("group"),
+  name: z.string().trim().min(1).max(120),
+});
+const createInput = z.union([
   z.strictObject({ type: z.literal("direct"), participantId: objectId }),
   z.strictObject({
-    type: z.literal("group"),
-    name: z.string().trim().min(1).max(120),
+    type: z.literal("direct"),
+    participantName: displayNameInput,
+  }),
+  group.extend({
     participantIds: z
       .array(objectId)
       .min(1)
       .max(maxChatMembers - 1),
   }),
+  group.extend({
+    participantNames: z
+      .array(displayNameInput)
+      .min(1)
+      .max(maxChatMembers - 1),
+  }),
 ]);
-
-const memberInput = z.strictObject({ userId: objectId });
+const memberInput = z.union([
+  z.strictObject({ userId: objectId }),
+  z.strictObject({ displayName: displayNameInput }),
+]);
 
 const statusForError = {
   not_found: 404,
@@ -32,6 +47,8 @@ const statusForError = {
   invalid_cursor: 400,
   message_id_conflict: 409,
   group_full: 409,
+  recipient_not_found: 404,
+  ambiguous_name: 409,
 } as const;
 
 const historyQuery = z.strictObject({
@@ -92,13 +109,21 @@ export function registerChatRoutes(
         response.status(400).json({ status: "invalid_request" });
         return;
       }
+      const data = input.data;
       const chat =
-        input.data.type === "direct"
-          ? await chats.createDirect(userId, input.data.participantId)
+        data.type === "direct"
+          ? await chats.createDirect(
+              userId,
+              "participantId" in data
+                ? data.participantId
+                : { displayName: data.participantName },
+            )
           : await chats.createGroup(
               userId,
-              input.data.name,
-              input.data.participantIds,
+              data.name,
+              "participantIds" in data
+                ? data.participantIds
+                : data.participantNames.map((displayName) => ({ displayName })),
             );
       response.json(chat);
     }),
@@ -121,7 +146,11 @@ export function registerChatRoutes(
         return;
       }
       response.json(
-        await chats.addMember(userId, chatId.data, member.data.userId),
+        await chats.addMember(
+          userId,
+          chatId.data,
+          "userId" in member.data ? member.data.userId : member.data,
+        ),
       );
     }),
   );

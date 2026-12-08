@@ -1,7 +1,8 @@
-import type { Express, RequestHandler, Response } from "express";
+import type { Express, Request, RequestHandler, Response } from "express";
 import type { Connection } from "mongoose";
 import type { Configuration } from "openid-client";
 import type { RedisClientType } from "redis";
+import { z } from "zod";
 import {
   replyToLimit,
   type RateLimits,
@@ -10,8 +11,13 @@ import { authCookieOptions, readCookie } from "./cookies.js";
 import { registerOidcRoutes } from "./oidc.js";
 import { createSessions } from "./sessions.js";
 import { readUserBearer, type AppTokens } from "./tokens.js";
-import { createGoogleUsers, InvalidGoogleIdentity } from "./users.js";
+import {
+  createGoogleUsers,
+  displayNameInput,
+  InvalidGoogleIdentity,
+} from "./users.js";
 
+const profileInput = z.strictObject({ displayName: displayNameInput });
 const refreshCookie = "__Host-messaging-refresh";
 
 export interface AuthOptions {
@@ -106,32 +112,7 @@ export function registerAuthRoutes(
     },
   );
 
-  app.post(
-    "/auth/logout",
-    noStore,
-    requireOrigin,
-    async (request, response) => {
-      const user = await readUserBearer(tokens, request.get("Authorization"));
-      if (!user) {
-        unauthorized(response);
-        return;
-      }
-      response.locals.userId = user.userId;
-      const rejection = await limits?.check(["user", user.userId]);
-      if (rejection) {
-        replyToLimit(response, rejection);
-        return;
-      }
-      await sessions.logout(user.userId, user.familyId);
-      response.clearCookie(refreshCookie, {
-        ...authCookieOptions,
-        sameSite: "strict",
-      });
-      response.sendStatus(204);
-    },
-  );
-
-  app.get("/me", noStore, async (request, response) => {
+  async function authenticatedUser(request: Request, response: Response) {
     const user = await readUserBearer(tokens, request.get("Authorization"));
     if (!user) {
       unauthorized(response);
@@ -143,11 +124,46 @@ export function registerAuthRoutes(
       replyToLimit(response, rejection);
       return;
     }
+    return user;
+  }
+
+  app.post(
+    "/auth/logout",
+    noStore,
+    requireOrigin,
+    async (request, response) => {
+      const user = await authenticatedUser(request, response);
+      if (!user) return;
+      await sessions.logout(user.userId, user.familyId);
+      response.clearCookie(refreshCookie, {
+        ...authCookieOptions,
+        sameSite: "strict",
+      });
+      response.sendStatus(204);
+    },
+  );
+
+  app.get("/me", noStore, async (request, response) => {
+    const user = await authenticatedUser(request, response);
+    if (!user) return;
     const profile = await users.findById(user.userId);
-    if (!profile) {
-      unauthorized(response);
+    if (!profile) return unauthorized(response);
+    response.json(profile);
+  });
+
+  app.patch("/me", noStore, requireOrigin, async (request, response) => {
+    const user = await authenticatedUser(request, response);
+    if (!user) return;
+    const input = profileInput.safeParse(request.body);
+    if (!input.success) {
+      response.status(400).json({ status: "invalid_request" });
       return;
     }
+    const profile = await users.updateDisplayName(
+      user.userId,
+      input.data.displayName,
+    );
+    if (!profile) return unauthorized(response);
     response.json(profile);
   });
 }
