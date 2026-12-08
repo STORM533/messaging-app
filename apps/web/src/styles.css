@@ -199,6 +199,19 @@ textarea {
 .account {
   margin-left: auto;
 }
+.account form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.3rem;
+  max-width: 100%;
+}
+.account form label {
+  min-width: 0;
+}
+.account form input {
+  max-width: min(100%, 15rem);
+}
 .account-name {
   color: var(--muted);
   font-size: 0.9rem;

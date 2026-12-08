@@ -23,6 +23,7 @@ interface Chat {
   type: "direct" | "group";
   name: string | null;
   members: string[];
+  memberProfiles?: Array<{ id: string; displayName: string | null }>;
   createdBy: string;
   unreadCount: number;
 }
@@ -45,9 +46,17 @@ interface History {
 
 function title(chat: Chat, profile: Profile) {
   const others = chat.members.filter((member) => member !== profile.id);
-  return chat.name ?? `Chat with ${others[0]?.slice(-6) ?? "you"}`;
+  return (
+    chat.name ?? `Chat with ${others[0] ? memberName(chat, others[0]) : "you"}`
+  );
 }
-const validId = /^[a-f\d]{24}$/i;
+function memberName(chat: Chat, id: string) {
+  return (
+    chat.memberProfiles
+      ?.find((member) => member.id === id)
+      ?.displayName?.trim() || "Member"
+  );
+}
 type ConnectionFailure = Error & { data?: { retryAfter?: number } };
 
 export function Chats({ profile }: { profile: Profile }) {
@@ -314,13 +323,18 @@ function NewChat({ created }: { created: (chat: Chat) => void }) {
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (working) return;
-    const ids = [...new Set(members.trim().split(/[\s,]+/))];
+    const names = group
+      ? members
+          .split("\n")
+          .map((value) => value.trim())
+          .filter(Boolean)
+      : [members.trim()];
     if (
-      ids.some((id) => !validId.test(id)) ||
-      (!group && ids.length !== 1) ||
-      ids.length > 49
+      names.some((value) => !value || value.length > 200) ||
+      !names.length ||
+      names.length > 49
     ) {
-      setError("Enter valid 24-character user IDs.");
+      setError("Enter up to 49 display names, each at most 200 characters.");
       return;
     }
     setWorking(true);
@@ -330,8 +344,8 @@ function NewChat({ created }: { created: (chat: Chat) => void }) {
         "/chats",
         "POST",
         group
-          ? { type: "group", name: name.trim(), participantIds: ids }
-          : { type: "direct", participantId: ids[0] },
+          ? { type: "group", name: name.trim(), participantNames: names }
+          : { type: "direct", participantName: names[0] },
       );
       created({ ...chat, unreadCount: 0 });
     } catch (error) {
@@ -368,13 +382,24 @@ function NewChat({ created }: { created: (chat: Chat) => void }) {
         </label>
       )}
       <label>
-        {group ? "User IDs, separated by commas" : "Recipient user ID"}
-        <input
-          value={members}
-          onChange={(event) => setMembers(event.target.value)}
-          required
-          autoComplete="off"
-        />
+        {group
+          ? "Participant display names, one per line"
+          : "Recipient display name"}
+        {group ? (
+          <textarea
+            value={members}
+            onChange={(event) => setMembers(event.target.value)}
+            required
+          />
+        ) : (
+          <input
+            value={members}
+            onChange={(event) => setMembers(event.target.value)}
+            required
+            maxLength={200}
+            autoComplete="off"
+          />
+        )}
       </label>
       <button type="submit" className="primary" disabled={working}>
         Create chat
@@ -413,7 +438,7 @@ function Conversation({
   const [showPeople, setShowPeople] = useState(false);
   const { id: chatId } = chat;
   const displayName = (id: string) =>
-    id === profile.id ? "You" : `Member ${id.slice(-6)}`;
+    id === profile.id ? "You" : memberName(chat, id);
 
   function absorb(incoming: ChatMessage[], bootstrap = false) {
     observed.current = mergeMessages(observed.current, incoming);
@@ -760,7 +785,7 @@ function GroupControls({
   profile: Profile;
   refresh: () => void;
 }) {
-  const [userId, setUserId] = useState("");
+  const [name, setName] = useState("");
   const [error, setError] = useState("");
 
   async function change(method: string, id: string) {
@@ -771,9 +796,9 @@ function GroupControls({
           ? `/chats/${chat.id}/members`
           : `/chats/${chat.id}/members/${encodeURIComponent(id)}`,
         method,
-        method === "POST" ? { userId: id } : undefined,
+        method === "POST" ? { displayName: id.trim() } : undefined,
       );
-      setUserId("");
+      setName("");
       refresh();
     } catch (error) {
       setError(problem(error));
@@ -785,17 +810,18 @@ function GroupControls({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          void change("POST", userId);
+          void change("POST", name);
         }}
       >
         <label>
-          Add a member by user ID
+          Add a member by display name
           <input
-            value={userId}
-            onChange={(event) => setUserId(event.target.value)}
+            value={name}
+            maxLength={200}
+            onChange={(event) => setName(event.target.value)}
           />
         </label>
-        <button type="submit" disabled={!validId.test(userId)}>
+        <button type="submit" disabled={!name.trim()}>
           Add member
         </button>
       </form>
@@ -806,13 +832,35 @@ function GroupControls({
             key={id}
             type="button"
             className="quiet"
+            disabled={
+              chat.members.filter(
+                (other) =>
+                  memberName(chat, other).toLocaleLowerCase() ===
+                  memberName(chat, id).toLocaleLowerCase(),
+              ).length > 1 || memberName(chat, id) === "Member"
+            }
             onClick={() => {
               void change("DELETE", id);
             }}
           >
-            Remove member {id.slice(-6)}
+            Remove {memberName(chat, id)}
           </button>
         ))}
+      {chat.members.some(
+        (id) =>
+          id !== profile.id &&
+          (memberName(chat, id) === "Member" ||
+            chat.members.filter(
+              (other) =>
+                memberName(chat, other).toLocaleLowerCase() ===
+                memberName(chat, id).toLocaleLowerCase(),
+            ).length > 1),
+      ) && (
+        <p className="subtle">
+          Members with missing or matching names cannot be removed until their
+          names are distinct.
+        </p>
+      )}
       {error && (
         <p role="alert" className="notice error">
           {error}
