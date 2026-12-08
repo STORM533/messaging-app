@@ -134,6 +134,19 @@ test("creates, joins, messages and expires a temporary guest room", async ({
       guest.getByRole("textbox", { name: "Message" }),
     ).toBeInViewport();
 
+    const guestControl = page.getByRole("button", {
+      name: /^Remove .+ 2$/,
+    });
+    await expect(guestControl).toBeVisible();
+    const guestName = (await guestControl.getAttribute("aria-label"))?.slice(7);
+    expect(guestName).toMatch(/\S+ \S+ 2$/);
+    await send(guest, "Hello from the named guest");
+    await expect(
+      page.getByRole("log", { name: "Messages" }).getByText(guestName ?? "", {
+        exact: true,
+      }),
+    ).toBeVisible();
+
     const message = "A temporary browser message";
     await send(page, message);
     await expect(

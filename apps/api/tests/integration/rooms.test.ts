@@ -30,6 +30,7 @@ const seat = z.object({
   roomCode: z.string().regex(/^[A-Z2-7]{8}$/),
   guestId: z.uuidv4(),
   guestToken: z.string(),
+  guestNumbers: z.record(z.uuidv4(), z.int().positive()),
   expiresAt: z.number(),
 });
 
@@ -241,9 +242,15 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
       expect(joins.map((result) => result.status).sort()).toEqual([
         200, 200, 200, 200, 409, 409,
       ]);
-      const participant = seat.parse(
-        joins.find((result) => result.status === 200)?.body,
+      const participants = joins
+        .filter((result) => result.status === 200)
+        .map((result) => seat.parse(result.body));
+      const allocated = [host, ...participants].map(
+        ({ guestId, guestNumbers }) => guestNumbers[guestId],
       );
+      expect(allocated).not.toContain(undefined);
+      expect(new Set(allocated).size).toBe(5);
+      const participant = participants[0]!;
       await expect(
         outcome(f.connect(participant.guestToken, "/chat")),
       ).resolves.toBe("unauthorized");
@@ -512,7 +519,11 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
         .join(roomCode)
         .set("Authorization", "Bearer " + participant.guestToken)
         .expect(200);
-      expect(seat.parse(rejoin.body).guestId).toBe(participant.guestId);
+      const returned = seat.parse(rejoin.body);
+      expect(returned.guestId).toBe(participant.guestId);
+      expect(returned.guestNumbers[returned.guestId]).toBe(
+        participant.guestNumbers[participant.guestId],
+      );
       const reclaimed = await f.connect(participant.guestToken);
       await expect(
         reclaimed.timeout(1500).emitWithAck("room:leave", { roomCode }),

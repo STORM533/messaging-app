@@ -7,6 +7,13 @@ local lease = tonumber(ARGV[5])
 local time = redis.call("TIME")
 local now = time[1] * 1000 + math.floor(time[2] / 1000)
 local function guest(id) return room .. ":guest:" .. id end
+local function numberGuest(id, seat)
+  if not seat.number then
+    seat.number = redis.call("HINCRBY", room, "guestSequence", 1)
+    redis.call("SET", guest(id), cjson.encode(seat), "KEEPTTL")
+  end
+  return seat
+end
 local function remove(id)
   redis.call("SREM", members, id)
   redis.call("DEL", guest(id))
@@ -22,7 +29,7 @@ if action == "create" then
   redis.call("HSET", room, "hostGuestId", actor, "expiresAt", math.min(limit, now + tonumber(data)),
     "maxExpiresAt", limit, "locked", "0", "sequence", "0")
   redis.call("SADD", members, actor)
-  redis.call("SET", guest(actor), cjson.encode({deadline=now+lease, devices={}}))
+  numberGuest(actor, {deadline=now+lease, devices={}})
 elseif redis.call("EXISTS", room) == 0 then
   return {"closed"}
 end
@@ -38,7 +45,7 @@ local pruned = false
 for _, id in ipairs(ids) do
   local value = redis.call("GET", guest(id))
   local seat = value and cjson.decode(value)
-  if seat and seat.deadline > now then active[id] = seat
+  if seat and seat.deadline > now then active[id] = numberGuest(id, seat)
   else
     remove(id)
     pruned = true
@@ -70,11 +77,10 @@ if action == "admit" then
   if redis.call("HGET", room, "locked") == "1" then code = "locked"
   elseif #ids >= 5 then code = "full"
   else
-    seat = {deadline=now+lease, devices={}}
+    seat = numberGuest(actor, {deadline=now+lease, devices={}})
     active[actor] = seat
     table.insert(ids, actor)
     redis.call("SADD", members, actor)
-    redis.call("SET", guest(actor), cjson.encode(seat))
   end
 elseif action ~= "create" and action ~= "inspect" then
   if not seat then code = "unauthorized"
@@ -140,6 +146,7 @@ elseif action ~= "create" and action ~= "inspect" then
     end
     if code == "ok" and message == "" then
       payload.sequence = redis.call("HINCRBY", room, "sequence", 1)
+      payload.guestNumber = seat.number
       message = cjson.encode(payload)
       redis.call("RPUSH", messages, message)
       redis.call("LTRIM", messages, -200, -1)
@@ -156,6 +163,8 @@ for _, member in pairs(active) do
     if deadline > now then table.insert(devices, id) end
   end
 end
+local guestNumbers = {}
+for _, id in ipairs(ids) do table.insert(guestNumbers, active[id].number) end
 return {"ok", redis.call("HGET", room, "hostGuestId"), tostring(expires),
-  redis.call("HGET", room, "locked"), ids, history, message, inserted, devices}
+  redis.call("HGET", room, "locked"), ids, history, message, inserted, devices, guestNumbers}
 `;
