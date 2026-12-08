@@ -4,6 +4,10 @@ import express, {
   type ErrorRequestHandler,
   type RequestHandler,
 } from "express";
+import {
+  BackupControl,
+  BackupUnavailable,
+} from "./infrastructure/backup-control.js";
 import type { Metrics } from "./infrastructure/metrics.js";
 import type { RateLimits } from "./infrastructure/rate-limits.js";
 import {
@@ -28,6 +32,7 @@ interface RequestLog {
 
 interface AppOptions {
   auth?: AuthOptions;
+  backup?: BackupControl;
   chats?: ChatStore;
   onChatAvailability?: ChatAvailabilityListener;
   rooms?: { store: RoomStore; tokens: AppTokens; origin: string };
@@ -48,6 +53,10 @@ const handleError: ErrorRequestHandler = (
     next(new Error("HTTP response failed"));
     return;
   }
+  if (error instanceof BackupUnavailable) {
+    response.status(503).json({ status: "unavailable" });
+    return;
+  }
   const status =
     typeof error === "object" && error !== null && "status" in error
       ? error.status
@@ -61,6 +70,7 @@ const handleError: ErrorRequestHandler = (
 
 export function createApp({
   auth,
+  backup = new BackupControl(),
   chats,
   onChatAvailability,
   rooms,
@@ -107,6 +117,16 @@ export function createApp({
   app.get("/health", live);
   app.get("/healthz", live);
 
+  app.get("/internal/backup-status", (request, response) => {
+    response.set("Cache-Control", "no-store");
+    const peer = request.socket.remoteAddress;
+    if (peer !== "127.0.0.1" && peer !== "::1" && peer !== "::ffff:127.0.0.1") {
+      response.sendStatus(404);
+      return;
+    }
+    response.json(backup.status());
+  });
+
   if (metrics) {
     app.get("/metrics", async (_request, response) => {
       response.set("Cache-Control", "no-store");
@@ -135,7 +155,7 @@ export function createApp({
   app.use(express.json({ inflate: false }));
 
   if (auth) {
-    registerAuthRoutes(app, auth, limits);
+    registerAuthRoutes(app, auth, backup, limits);
     if (chats)
       registerChatRoutes(app, chats, auth.tokens, limits, onChatAvailability);
   }

@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { type Express, type RequestHandler } from "express";
+import type { Express, Request, RequestHandler, Response } from "express";
+import { BackupControl } from "../../infrastructure/backup-control.js";
 import * as oidc from "openid-client";
 import type { RedisClientType } from "redis";
 import { authCookieOptions, readCookie } from "./cookies.js";
@@ -15,6 +16,7 @@ interface Transaction {
 }
 
 interface OidcOptions {
+  backup?: BackupControl;
   callback: URL;
   configuration: () => Promise<oidc.Configuration>;
   redis: Pick<RedisClientType, "set" | "getDel">;
@@ -71,7 +73,13 @@ function parseTransaction(value: string): Transaction | undefined {
 
 export function registerOidcRoutes(
   app: Express,
-  { callback, configuration, redis, onIdentity }: OidcOptions,
+  {
+    backup = new BackupControl(),
+    callback,
+    configuration,
+    redis,
+    onIdentity,
+  }: OidcOptions,
 ) {
   const redirectUri = callback.href;
   const callbackPath = "/auth/callback";
@@ -128,7 +136,7 @@ export function registerOidcRoutes(
     }
   });
 
-  app.get(callbackPath, protect, async (request, response) => {
+  async function completeLogin(request: Request, response: Response) {
     const reject = () => response.status(400).json({ status: "invalid_login" });
     const originalUrl = request.originalUrl;
     const queryIndex = originalUrl.indexOf("?");
@@ -194,5 +202,7 @@ export function registerOidcRoutes(
       return;
     }
     await onIdentity(identity, response);
-  });
+  }
+
+  app.get(callbackPath, protect, backup.guard(completeLogin));
 }

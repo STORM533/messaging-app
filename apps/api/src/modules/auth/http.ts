@@ -3,6 +3,7 @@ import type { Connection } from "mongoose";
 import type { Configuration } from "openid-client";
 import type { RedisClientType } from "redis";
 import { z } from "zod";
+import type { BackupControl } from "../../infrastructure/backup-control.js";
 import {
   replyToLimit,
   type RateLimits,
@@ -48,12 +49,14 @@ function unauthorized(response: Response) {
 export function registerAuthRoutes(
   app: Express,
   options: AuthOptions,
+  backup: BackupControl,
   limits?: RateLimits,
 ) {
   const trustedOrigin = options.callback.origin;
   const tokens = options.tokens;
   const sessions = createSessions(options.mongo, tokens);
   const users = createGoogleUsers(options.mongo);
+  const updateDisplayName = backup.guard(users.updateDisplayName);
 
   const requireOrigin: RequestHandler = (request, response, next) => {
     if (request.get("Origin") !== trustedOrigin) {
@@ -64,6 +67,7 @@ export function registerAuthRoutes(
   };
 
   registerOidcRoutes(app, {
+    backup,
     callback: options.callback,
     configuration: options.configuration,
     redis: options.redis,
@@ -159,7 +163,7 @@ export function registerAuthRoutes(
       response.status(400).json({ status: "invalid_request" });
       return;
     }
-    const profile = await users.updateDisplayName(
+    const profile = await updateDisplayName(
       user.userId,
       input.data.displayName,
     );

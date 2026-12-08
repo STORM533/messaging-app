@@ -131,7 +131,6 @@ export function createGoogleUsers(connection: Connection) {
   }
 
   async function findRecipients(callerId: string, name: string) {
-    await ensureIndexes();
     const matches = await users
       .find({
         _id: { $ne: callerId },

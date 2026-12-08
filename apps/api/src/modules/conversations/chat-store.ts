@@ -4,6 +4,7 @@ import mongoose, {
   type InferSchemaType,
   type Types,
 } from "mongoose";
+import { BackupControl } from "../../infrastructure/backup-control.js";
 import { createGoogleUsers } from "../auth/users.js";
 import type { SendMessageInput } from "../messages/message-input.js";
 import { createReceiptStore, type ReceiptState } from "../messages/receipts.js";
@@ -158,20 +159,25 @@ async function retryDuplicate<Result>(write: () => Promise<Result>) {
   }
 }
 
-export function createChatStore(connection: Connection) {
+export function createChatStore(
+  connection: Connection,
+  backup = new BackupControl(),
+) {
   const chats = connection.model("Chat", chatSchema, "chats");
   const messages = connection.model("Message", messageSchema, "messages");
   const reports = connection.model("Report", reportSchema, "reports");
   const receipts = createReceiptStore(connection);
   const users = createGoogleUsers(connection);
-  let indexes: Promise<unknown> | undefined;
+  let indexes: Promise<void> | undefined;
 
-  function ready() {
-    return (indexes ??= Promise.all([
-      chats.createIndexes(),
-      messages.createIndexes(),
-      receipts.ensureIndexes(),
-    ]).catch((error: unknown) => {
+  async function createIndexes() {
+    await chats.createIndexes();
+    await messages.createIndexes();
+    await receipts.ensureIndexes();
+  }
+
+  function ensureWriteIndexes() {
+    return (indexes ??= createIndexes().catch((error: unknown) => {
       indexes = undefined;
       throw error;
     }));
@@ -197,7 +203,7 @@ export function createChatStore(connection: Connection) {
   async function createDirect(userId: string, recipient: Recipient) {
     const participantId = await recipientId(userId, recipient);
     if (userId === participantId) throw new ChatStoreError("invalid_chat");
-    await ready();
+    await ensureWriteIndexes();
     const memberIds = [userId, participantId].sort();
     const directKey = memberIds.join(":");
     const names = await requireUsers(memberIds);
@@ -244,7 +250,7 @@ export function createChatStore(connection: Connection) {
     if (memberIds.length < 2 || memberIds.length > maxChatMembers) {
       throw new ChatStoreError("invalid_chat");
     }
-    await ready();
+    await ensureWriteIndexes();
     const names = await requireUsers(memberIds);
     const chat = await chats.create({
       type: "group",
@@ -262,7 +268,7 @@ export function createChatStore(connection: Connection) {
     chatId: string,
     recipient: Recipient,
   ) {
-    await ready();
+    await ensureWriteIndexes();
     const managed = {
       _id: chatId,
       type: "group" as const,
@@ -303,7 +309,7 @@ export function createChatStore(connection: Connection) {
     participantId: string,
   ) {
     if (ownerId === participantId) throw new ChatStoreError("invalid_chat");
-    await ready();
+    await ensureWriteIndexes();
     const chat = await chats
       .findOneAndUpdate(
         { _id: chatId, type: "group", createdBy: ownerId, members: ownerId },
@@ -321,7 +327,7 @@ export function createChatStore(connection: Connection) {
   }
 
   async function setBlocked(userId: string, chatId: string, blocked: boolean) {
-    await ready();
+    await ensureWriteIndexes();
     const member = new mongoose.Types.ObjectId(userId);
     const chat = await chats
       .findOneAndUpdate(
@@ -352,7 +358,7 @@ export function createChatStore(connection: Connection) {
     reason: (typeof reportReasons)[number],
     messageId?: string,
   ) {
-    await ready();
+    await ensureWriteIndexes();
     return connection.transaction(async (session) => {
       if (
         !(await chats.exists({ _id: chatId, members: userId }).session(session))
@@ -377,7 +383,6 @@ export function createChatStore(connection: Connection) {
   }
 
   async function list(userId: string) {
-    await ready();
     const result = await chats
       .find({ members: userId })
       .sort({ lastMessageAt: -1, _id: -1 })
@@ -406,7 +411,6 @@ export function createChatStore(connection: Connection) {
   }
 
   async function isMember(userId: string, chatId: string) {
-    await ready();
     return Boolean(await chats.exists({ _id: chatId, members: userId }));
   }
 
@@ -415,7 +419,6 @@ export function createChatStore(connection: Connection) {
     chatId: string,
     requireAvailable = false,
   ) {
-    await ready();
     const chat = await chats
       .findOne({
         _id: chatId,
@@ -429,7 +432,6 @@ export function createChatStore(connection: Connection) {
   }
 
   async function memberships(userId: string) {
-    await ready();
     const result = await chats
       .find({ members: userId })
       .select("members")
@@ -446,7 +448,6 @@ export function createChatStore(connection: Connection) {
     chatId: string,
     options: HistoryOptions,
   ) {
-    await ready();
     const chat = await chats
       .findOne({ _id: chatId, members: userId })
       .select("members")
@@ -495,7 +496,7 @@ export function createChatStore(connection: Connection) {
     messageId: string,
     state: ReceiptState,
   ) {
-    await ready();
+    await ensureWriteIndexes();
     return retryDuplicate(() =>
       connection.transaction(async (session) => {
         const chat = await chats
@@ -515,7 +516,7 @@ export function createChatStore(connection: Connection) {
   }
 
   async function send(userId: string, input: SendMessageInput) {
-    await ready();
+    await ensureWriteIndexes();
     const { chatId, clientMsgId, body } = input;
     const membership = { _id: chatId, members: userId };
 
@@ -572,19 +573,19 @@ export function createChatStore(connection: Connection) {
   }
 
   return {
-    createDirect,
-    createGroup,
-    addMember,
-    removeMember,
-    setBlocked,
-    report,
+    createDirect: backup.guard(createDirect),
+    createGroup: backup.guard(createGroup),
+    addMember: backup.guard(addMember),
+    removeMember: backup.guard(removeMember),
+    setBlocked: backup.guard(setBlocked),
+    report: backup.guard(report),
     list,
     isMember,
     memberIds,
     memberships,
     history,
-    recordReceipt,
-    send,
+    recordReceipt: backup.guard(recordReceipt),
+    send: backup.guard(send),
   };
 }
 
