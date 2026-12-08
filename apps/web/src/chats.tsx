@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { io, type Socket } from "socket.io-client";
 import { problem } from "./api";
 import {
@@ -42,9 +48,11 @@ function title(chat: Chat, profile: Profile) {
   return chat.name ?? `Chat with ${others[0]?.slice(-6) ?? "you"}`;
 }
 const validId = /^[a-f\d]{24}$/i;
+type ConnectionFailure = Error & { data?: { retryAfter?: number } };
 
 export function Chats({ profile }: { profile: Profile }) {
   const [chats, setChats] = useState<Chat[]>();
+  const [gateway, setGateway] = useState<Socket>();
   const [selected, setSelected] = useState("");
   const [error, setError] = useState("");
   const [newChat, setNewChat] = useState(false);
@@ -53,6 +61,9 @@ export function Chats({ profile }: { profile: Profile }) {
   const drawerHeading = useRef<HTMLHeadingElement>(null);
   const drawerSidebar = useRef<HTMLElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const refreshVersion = useRef(0);
+  const selectedChat = useRef(selected);
+  selectedChat.current = selected;
 
   useEffect(() => {
     const mobile = window.matchMedia("(max-width: 760px)");
@@ -76,23 +87,67 @@ export function Chats({ profile }: { profile: Profile }) {
     }
   }
 
-  function refresh() {
-    clearTimeout(timer.current);
+  const refresh = useCallback(() => {
+    if (timer.current !== undefined) return;
+    const version = ++refreshVersion.current;
     timer.current = setTimeout(() => {
+      timer.current = undefined;
       void accountRequest<{ chats: Chat[] }>("/chats").then(
         ({ chats: latest }) => {
+          if (version !== refreshVersion.current) return;
           setChats(latest);
           setError("");
         },
-        (error: unknown) => setError(problem(error)),
+        (error: unknown) => {
+          if (version === refreshVersion.current) setError(problem(error));
+        },
       );
     }, 150);
-  }
+  }, []);
 
   useEffect(() => {
+    let pendingRetry: ReturnType<typeof setTimeout> | undefined;
+    const connection = io("/chat", {
+      transports: ["websocket"],
+      autoConnect: false,
+      auth: (callback: (data: { token: string }) => void) => {
+        void accessToken().then(
+          (token) => callback({ token: token ?? "" }),
+          () => callback({ token: "" }),
+        );
+      },
+    });
+
+    connection.on("connect", () => {
+      clearTimeout(pendingRetry);
+      refresh();
+    });
+    connection.on("message:new", (message: ChatMessage) => {
+      if (message.chatId !== selectedChat.current) refresh();
+    });
+    connection.on("disconnect", (reason) => {
+      if (reason === "io server disconnect") connection.connect();
+    });
+    connection.on("connect_error", (failure: ConnectionFailure) => {
+      if (connection.active || failure.message === "unauthorized") return;
+      clearTimeout(pendingRetry);
+      pendingRetry = setTimeout(
+        () => connection.connect(),
+        (failure.data?.retryAfter ?? 1) * 1000,
+      );
+    });
+    setGateway(connection);
     refresh();
-    return () => clearTimeout(timer.current);
-  }, []);
+    connection.connect();
+    return () => {
+      refreshVersion.current++;
+      clearTimeout(timer.current);
+      timer.current = undefined;
+      clearTimeout(pendingRetry);
+      connection.removeAllListeners();
+      connection.disconnect();
+    };
+  }, [profile.id, refresh]);
 
   const active = chats?.find((chat) => chat.id === selected);
   return (
@@ -230,10 +285,11 @@ export function Chats({ profile }: { profile: Profile }) {
         >
           Conversations
         </button>
-        {active ? (
+        {active && gateway ? (
           <Conversation
             key={active.id}
             chat={active}
+            gateway={gateway}
             profile={profile}
             refresh={refresh}
           />
@@ -334,19 +390,18 @@ function NewChat({ created }: { created: (chat: Chat) => void }) {
 
 function Conversation({
   chat,
+  gateway,
   profile,
   refresh,
 }: {
   chat: Chat;
+  gateway: Socket;
   profile: Profile;
   refresh: () => void;
 }) {
-  const socket = useRef<Socket>(null);
   const anchor = useRef<ChatMessage | undefined>(undefined);
   const observed = useRef<ChatMessage[]>([]);
   const synchronize = useRef<(() => Promise<void>) | null>(null);
-  const updated = useRef(refresh);
-  updated.current = refresh;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [receipts, setReceipts] = useState<Record<string, Receipt>>({});
   const [older, setOlder] = useState<string | null>(null);
@@ -389,20 +444,8 @@ function Conversation({
   useEffect(() => {
     let active = true;
     let syncing: Promise<void> | undefined;
-    let pendingRetry: ReturnType<typeof setTimeout> | undefined;
     let lastDelivered = "";
     let lastRead = "";
-    const gateway = io("/chat", {
-      transports: ["websocket"],
-      autoConnect: false,
-      auth: (callback: (data: { token: string }) => void) => {
-        void accessToken().then(
-          (token) => callback({ token: token ?? "" }),
-          () => callback({ token: "" }),
-        );
-      },
-    });
-    socket.current = gateway;
 
     function mark() {
       const latest = anchor.current;
@@ -418,7 +461,7 @@ function Conversation({
         : { chatId, lastDeliveredId: latest.id };
       void call(gateway, operation, payload).then(
         () => {
-          if (visible) updated.current();
+          if (active && visible) refresh();
         },
         () => {
           if (lastRead === latest.id) lastRead = "";
@@ -476,7 +519,7 @@ function Conversation({
     }
 
     synchronize.current = sync;
-    gateway.on("connect", () => {
+    function onConnect() {
       setError("");
       lastDelivered = lastRead = "";
       void sync();
@@ -495,82 +538,81 @@ function Conversation({
             );
         })
         .catch(() => {});
-    });
-    gateway.on("disconnect", (reason) => {
+    }
+
+    function onDisconnect() {
       if (!active) return;
       setConnected(false);
       setNotice("Reconnecting…");
-      if (reason === "io server disconnect") gateway.connect();
-    });
-    gateway.on(
-      "connect_error",
-      (failure: Error & { data?: { retryAfter?: number } }) => {
-        if (!active) return;
-        if (failure.message === "unauthorized") {
-          setNotice("Your session expired. Sign in again to reconnect.");
-          return;
-        }
-        setNotice(
-          failure.data?.retryAfter
-            ? `Retrying in ${failure.data.retryAfter} seconds…`
-            : "Reconnecting…",
-        );
-        if (!gateway.active) {
-          clearTimeout(pendingRetry);
-          pendingRetry = setTimeout(
-            () => {
-              if (active) gateway.connect();
-            },
-            (failure.data?.retryAfter ?? 1) * 1000,
-          );
-        }
-      },
-    );
-    gateway.on("message:new", (message: ChatMessage) => {
+    }
+
+    function onConnectError(failure: ConnectionFailure) {
       if (!active) return;
-      if (message.chatId !== chatId) {
-        updated.current();
+      if (failure.message === "unauthorized") {
+        setNotice("Your session expired. Sign in again to reconnect.");
         return;
       }
+      setNotice(
+        failure.data?.retryAfter
+          ? `Retrying in ${failure.data.retryAfter} seconds…`
+          : "Reconnecting…",
+      );
+    }
+
+    function onMessage(message: ChatMessage) {
+      if (!active || message.chatId !== chatId) return;
       absorb([message]);
       if (message.sequence > (anchor.current?.sequence ?? 0)) void sync();
       else mark();
-    });
-    gateway.on("receipt:update", (receipt: Receipt) => {
+    }
+
+    function onReceipt(receipt: Receipt) {
       if (receipt.chatId === chatId) updateReceipt(receipt);
-    });
-    gateway.on(
-      "typing:update",
-      (event: { chatId: string; userId: string; state: "start" | "stop" }) => {
-        if (event.chatId === chatId && event.userId !== profile.id)
-          showTyping(event.userId, event.state);
-      },
-    );
-    gateway.on(
-      "presence:update",
-      (presence: {
-        chatId: string;
-        userId: string;
-        state: "online" | "offline";
-      }) => {
-        if (presence.chatId === chatId)
-          setOnline((previous) => ({
-            ...previous,
-            [presence.userId]: presence.state === "online",
-          }));
-      },
-    );
+    }
+
+    function onTyping(event: {
+      chatId: string;
+      userId: string;
+      state: "start" | "stop";
+    }) {
+      if (event.chatId === chatId && event.userId !== profile.id)
+        showTyping(event.userId, event.state);
+    }
+
+    function onPresence(presence: {
+      chatId: string;
+      userId: string;
+      state: "online" | "offline";
+    }) {
+      if (presence.chatId === chatId)
+        setOnline((previous) => ({
+          ...previous,
+          [presence.userId]: presence.state === "online",
+        }));
+    }
+
+    gateway.on("connect", onConnect);
+    gateway.on("disconnect", onDisconnect);
+    gateway.on("connect_error", onConnectError);
+    gateway.on("message:new", onMessage);
+    gateway.on("receipt:update", onReceipt);
+    gateway.on("typing:update", onTyping);
+    gateway.on("presence:update", onPresence);
     document.addEventListener("visibilitychange", mark);
-    gateway.connect();
+    if (gateway.connected) onConnect();
     return () => {
       active = false;
-      clearTimeout(pendingRetry);
+      gateway.off("connect", onConnect);
+      gateway.off("disconnect", onDisconnect);
+      gateway.off("connect_error", onConnectError);
+      gateway.off("message:new", onMessage);
+      gateway.off("receipt:update", onReceipt);
+      gateway.off("typing:update", onTyping);
+      gateway.off("presence:update", onPresence);
       document.removeEventListener("visibilitychange", mark);
-      gateway.disconnect();
-      socket.current = null;
       synchronize.current = null;
     };
-  }, [chatId, profile.id, showTyping]);
+  }, [chatId, gateway, profile.id, refresh, showTyping]);
 
   async function loadOlder() {
     if (!older) return;
@@ -586,10 +628,10 @@ function Conversation({
   }
 
   async function send(draft: Draft) {
-    if (!socket.current || !connected)
+    if (!gateway.connected || !connected)
       throw new Error("Wait for the chat to reconnect.");
     const { serverId } = await call<{ serverId: string }>(
-      socket.current,
+      gateway,
       "message:send",
       { chatId, ...draft },
     );
@@ -655,7 +697,7 @@ function Conversation({
       {notice && (
         <p role="status" className="notice">
           {notice}{" "}
-          {socket.current?.connected && (
+          {gateway.connected && (
             <button
               type="button"
               className="quiet"
@@ -702,7 +744,7 @@ function Conversation({
         disabled={!connected}
         send={send}
         onTyping={(state) =>
-          socket.current?.volatile.emit("typing:" + state, { chatId })
+          gateway.volatile.emit("typing:" + state, { chatId })
         }
       />
     </>

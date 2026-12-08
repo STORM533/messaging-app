@@ -50,6 +50,7 @@ test("signs in through the OIDC callback and delivers a persistent chat message"
   try {
     const bob = await peer.newPage();
     await signIn(bob, "bob", baseURL);
+    await expect(bob.getByText("No conversations yet.")).toBeVisible();
     await bob.getByRole("button", { name: "Copy user ID" }).click();
     await expect(bob.getByText("Your user ID was copied.")).toBeVisible();
     const recipient = await bob.evaluate(() => navigator.clipboard.readText());
@@ -65,13 +66,16 @@ test("signs in through the OIDC callback and delivers a persistent chat message"
       page.getByRole("heading", { name: `Chat with ${recipient.slice(-6)}` }),
     ).toBeVisible();
 
-    await bob.reload();
-    await bob.getByRole("button", { name: /^Chat with [a-f0-9]{6}/ }).click();
     const message = "A persistent browser message";
     await send(page, message);
-    await expect(
-      bob.getByRole("log", { name: "Messages" }).getByText(message),
-    ).toBeVisible();
+    const bobChat = bob.getByRole("button", { name: /^Chat with [a-f0-9]{6}/ });
+    await expect(bobChat.getByLabel("1 unread")).toBeVisible();
+    await bobChat.click();
+    const timeline = bob.getByRole("log", { name: "Messages" });
+    await expect(timeline.getByText(message)).toBeVisible();
+    const followup = "A live follow-up";
+    await send(page, followup);
+    await expect(timeline.getByText(followup)).toBeVisible();
 
     await bob.setViewportSize({ width: 390, height: 844 });
     await bob.reload();
