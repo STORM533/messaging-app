@@ -14,6 +14,9 @@ Rules:
         AssertDescription: Deploy the archive bucket in ap-south-1.
 
 Resources:
+  # SSE-S3 meets the bounded Free-plan budget without a separate KMS key.
+  # This exception applies only to the backup bucket's key-management check.
+  #trivy:ignore:AVD-AWS-0132:exp:2027-02-03
   ArchiveBucket:
     Type: AWS::S3::Bucket
     DeletionPolicy: Retain

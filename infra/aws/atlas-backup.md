@@ -2,8 +2,8 @@
 
 Atlas remains the application's database. The existing Mumbai host creates
 at most one compressed archive per UTC day, with a 1 GiB limit, in a
-private S3 Standard bucket. S3 encrypts the object and expires it after
-seven days. Lifecycle processing can occur after the expiration boundary.
+private S3 Standard bucket. S3 uses its managed AES-256 encryption and
+expires each object after seven days. Lifecycle processing can occur after the expiration boundary.
 The archive preserves profiles, chats, messages, receipts, blocks, and
 reports. Login sessions and Redis guest rooms are excluded. Users sign in
 again after a restore.
