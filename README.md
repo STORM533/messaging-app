@@ -5,6 +5,15 @@ guest rooms. Use the React interface for Google sign-in, account chats,
 or an account-free room. MongoDB stores persistent chat. Redis coordinates
 live delivery, rate limits, and expiring guest rooms.
 
+## Hosted deployment
+
+Open [storm-messaging.duckdns.org](https://storm-messaging.duckdns.org) over HTTPS.
+Use Google sign-in for persistent chats or open a guest room without an account.
+One EC2 host in Mumbai runs Nginx, three API replicas, and private Redis.
+MongoDB Atlas stores persistent data. The host uses one stable IPv4 for both
+DuckDNS and the Atlas access list. Operators reach SSH and metrics privately
+through AWS Systems Manager. [AWS runbook](infra/aws/demo-host.md#longer-running-deployment-on-the-free-plan)
+
 ## Run locally with Compose
 
 With Docker and Compose installed, run from the repository root:
@@ -110,6 +119,7 @@ flowchart LR
 | Local message delivery    | 256 of 256 sends matched at 32 sockets. Receiver p95 was 217.25 ms and p99 was 234 ms, with zero pair errors.                                                                                                                                  |
 | Local recovery            | API loss recovered through replay in 4.56 s. Redis recovered in 1.55 s after restart, and MongoDB recovered in 0.77 s after unpause. Five stored message IDs matched the observed deliveries. The temporary room closed after Redis restarted. |
 | Mumbai guest demo         | Public HTTPS and two-browser guest messaging over WSS passed. The signed deployment took 3 min 17 s and the GitHub-triggered rollback took 42 s. Forced readiness and WebSocket failures each restored the verified images in about 20 s.      |
+| Mumbai hosted app | Signed deployment of `059d9ef` took 3 min 41 s. HTTPS, desktop and mobile guest WSS, and live first-message delivery passed. The owner verified real Google sign-in. [Release evidence](https://github.com/STORM533/messaging-app/actions/runs/48089634254) |
 
 The capacity run used a private benchmark overlay with its own Nginx and
 per-IP limits. It measured connected sockets without a concurrent
@@ -135,8 +145,9 @@ boundaries, and STRIDE threat model. Operators can use the
 [datastore recovery guide](docs/recovery.md) to rehearse a MongoDB restore
 or recover from a Redis restart.
 
-The [AWS demo runbook](infra/aws/demo-host.md) covers the Atlas-backed
-deployment, the private Redis service on EC2, and cleanup.
+The [AWS runbook](infra/aws/demo-host.md) covers the Atlas-backed host, stable
+IPv4, certificate delivery, private Redis, and cleanup. The [monitoring guide](docs/monitoring.md#inspect-an-aws-host-over-session-manager)
+covers private dashboards for the hosted app.
 
 ## Develop and verify
 

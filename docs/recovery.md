@@ -39,6 +39,16 @@ with the backup record. For a real failover, restore to replacement storage
 first and verify it before repointing the app and resuming writes. Keep the
 archive and verified old storage until the incident is closed.
 
+## Recover the hosted Atlas deployment
+
+The AWS stack uses MongoDB Atlas. The local `mongo` service and volume are
+absent from its Compose configuration. Use the Atlas project and the
+approved backup or export for a recovery. Restore into replacement storage
+and verify it before switching the AWS runtime secret. Recheck the Atlas
+network access entry and the host's outbound Atlas addresses if the cluster
+hostname or node addresses change. Confirm readiness on all three API
+replicas after the switch. [AWS Atlas networking](../infra/aws/demo-host.md#verify-atlas-egress)
+
 ## Recover Redis
 
 Check internal readiness and the Redis status in Grafana. Bring Redis

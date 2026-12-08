@@ -39,7 +39,7 @@ Stop the stack with:
 docker compose -f compose.yaml -f compose.monitoring.yaml down
 ```
 
-## Inspect an AWS pilot over Session Manager
+## Inspect an AWS host over Session Manager
 
 The public Nginx route returns 404 for `/metrics`. An operator can
 collect metrics on their workstation over three Systems Manager
@@ -59,7 +59,7 @@ docker inspect --format '{{(index .NetworkSettings.Networks "messaging-app_scrap
 
 On the workstation, confirm the Session Manager plugin is installed and
 the operator identity may open the port-forwarding document on that
-instance. For the first slot, set `HOST_ID` to the pilot instance ID and
+instance. For the first slot, set `HOST_ID` to the EC2 instance ID and
 `APP_IP` to the private container address:
 
 ```sh
@@ -74,6 +74,7 @@ Keep that session open and repeat for the other slots on local ports
 `/metrics`. Use the existing rules and dashboard. Verify three healthy
 targets before interpreting the charts. Refresh the slot addresses and
 tunnels after a rollout replaces containers. Close the sessions at the
-end of the inspection.
+end of the inspection. These workstation containers collect metrics while
+the sessions are open. The public host has no Grafana or Prometheus listener.
 
 [Session Manager port forwarding](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-sessions-start.html#sessions-remote-port-forwarding)

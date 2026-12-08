@@ -21,6 +21,13 @@ flowchart LR
     grafana["Loopback Grafana"] --> prometheus
 ```
 
+The Mumbai deployment uses an Elastic IP and admits public TCP 443 to Nginx.
+DNS-01 validates the certificate without opening TCP 80. Loopback SSH
+requires the owner's key and an authenticated Systems Manager session.
+Atlas accepts the host's exact IPv4 and Redis stays on the internal Docker
+network. GitHub's release roles can publish signed images or invoke the
+fixed deploy and rollback commands. [AWS topology](../infra/aws/demo-host.md#longer-running-deployment-on-the-free-plan)
+
 ## STRIDE threat model
 
 | Threat | Protected boundary | Implemented controls and residual risk |
