@@ -68,6 +68,34 @@ aws cloudformation describe-stack-events --stack-name "$STACK_ID" \
 3. Create the release-access stack in `ap-south-1` with the new host ID and repository names. Set `AWS_REGION=ap-south-1` in each GitHub release environment (`production-publish`, `production-deploy`, and `production-rollback`). Bind each environment to its matching role from the new stack and update the deploy and rollback environments with their respective regional SSM document, version and host ID. For DNS mode, point the approved hostname at the instance. For guest-only IPv4, obtain a trusted certificate with that IP subject alternative name. Stage the chain and key under root-controlled `/etc/messaging-app/tls/live`, readable by Nginx UID/GID 101.
 4. Follow the signed release procedure. The fixed SSM documents select the Atlas Compose overlay and the host's runtime and TLS paths for both deploy and rollback. Each API slot must pass its direct readiness check (Atlas and Redis) and the release's WSS gate. Verify public HTTPS, guest message exchange and operator rollback on the host.
 
+## DuckDNS and hosted Google sign-in
+
+Choose a dedicated DuckDNS hostname and set `PublicHostname` to the full
+name. Keep the account token in an owner-only operator file. Use the
+DuckDNS HTTPS API to point the hostname at the stack's `PublicIPv4`.
+Confirm the exact A record before requesting the certificate. An
+IPv4-only host should have no AAAA record. For HTTP-01, close the
+temporary Nginx challenge listener and restore `AllowHttpChallenge=false`
+after issuance. Verify the trusted certificate by hostname.
+
+Use a separate Google OAuth **Web application** client with the exact
+`https://<hostname>/auth/callback` URI and provide its three fields through
+the runtime secret. Use an **External** audience when Google accounts
+outside your organization should be able to sign in. The app requests
+`openid email profile`. Google exempts these basic identity scopes from
+the Testing user allowlist. Use two separate accounts to verify the
+hosted login and persistent chat before switching the live project to
+**In production**. Follow Google's domain and branding prompts for that
+project. Keep login credentials, browser cookies and OAuth redirect
+parameters out of recordings and logs.
+
+For the end-to-end check, sign in from two isolated browser sessions,
+send one message, and reload the recipient view to confirm it comes
+back from history. Keep the browser recording on the application
+screens after sign-in. [DuckDNS update API](https://www.duckdns.org/spec.jsp)
+· [Google audience and publishing rules](https://support.google.com/cloud/answer/15549945)
+· [Google Web OAuth](https://developers.google.com/identity/protocols/oauth2/web-server)
+
 ## Cleanup
 
 1. Withdraw demo DNS and deployment triggers. Save the instance and root volume IDs, public IPv4, repository names and budget status. Remove the separate release-access stack first.
@@ -78,5 +106,5 @@ aws cloudformation describe-stack-events --stack-name "$STACK_ID" \
    aws cloudformation wait stack-delete-complete --stack-name "$STACK"
    ```
 
-3. Verify termination, root volume deletion, IPv4 release, and removal of dedicated ECR and IAM resources. Resolve any DELETE_FAILED resources. Remove the Atlas IP Access List entry and revoke the demo database user. Atlas data survives stack deletion. Apply the owner's retention or disposal decision to the demo database and cluster. Retire the runtime secret, Google configuration, certificates and workflow bindings through their owners' procedures.
+3. Clear the dedicated DuckDNS address if it still points at the demo instance. Verify termination, root volume deletion, IPv4 release, and removal of dedicated ECR and IAM resources. Resolve any DELETE_FAILED resources. Remove the Atlas IP Access List entry and revoke the demo database user. Atlas data survives stack deletion. Apply the owner's retention or disposal decision to the demo database and cluster. Retire the runtime secret, Google configuration, certificates and workflow bindings through their owners' procedures.
 4. Check delayed billing and record final cost. The systemd timer requests instance termination at expiry. The operator remains responsible for stack and Atlas cleanup if the timer runs or the host is stopped.
