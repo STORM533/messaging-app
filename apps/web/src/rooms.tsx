@@ -166,6 +166,12 @@ function Room({
   const [ready, setReady] = useState(false);
   const [notice, setNotice] = useState("Connecting…");
   const [actionError, setActionError] = useState("");
+  const [inviteNotice, setInviteNotice] = useState("");
+  const [manualInvite, setManualInvite] = useState(false);
+  const inviteAttempt = useRef(0);
+  const inviteTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
   const [clock, setClock] = useState(Date.now);
   const { typing, showTyping } = useRemoteTyping();
   const connection = useRef<Socket>(null);
@@ -173,6 +179,14 @@ function Room({
   onClose.current = leave;
   const { roomCode, guestId, guestToken } = seat;
   const host = state.hostGuestId === guestId;
+
+  useEffect(
+    () => () => {
+      inviteAttempt.current++;
+      clearTimeout(inviteTimer.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     const timer = setInterval(() => setClock(Date.now()), 1000);
@@ -324,14 +338,24 @@ function Room({
     }
   }
 
+  const inviteUrl = new URL(
+    `/?room=${encodeURIComponent(roomCode)}`,
+    location.origin,
+  ).href;
+
   async function share() {
+    const attempt = ++inviteAttempt.current;
+    clearTimeout(inviteTimer.current);
+    setInviteNotice("");
     try {
-      await navigator.clipboard.writeText(
-        new URL(`/?room=${roomCode}`, location.origin).href,
-      );
-      setNotice("Invite link copied.");
+      await navigator.clipboard.writeText(inviteUrl);
+      if (attempt !== inviteAttempt.current) return;
+      setManualInvite(false);
+      setInviteNotice("Invite link copied.");
+      inviteTimer.current = setTimeout(() => setInviteNotice(""), 5000);
     } catch {
-      setNotice(`Share room code ${roomCode}.`);
+      if (attempt !== inviteAttempt.current) return;
+      setManualInvite(true);
     }
   }
 
@@ -401,8 +425,16 @@ function Room({
         <header className="conversation-header">
           <div>
             <h1>Room {roomCode}</h1>
-            <p className="subtle">
-              Closes in <span className="timer">{expiry}</span>
+            <p className="room-countdown">
+              <span>Time remaining </span>
+              <span
+                className="timer"
+                role="timer"
+                aria-label="Time remaining"
+                aria-live="off"
+              >
+                {expiry}
+              </span>
               {state.locked ? " · Locked" : ""}
             </p>
           </div>
@@ -430,6 +462,22 @@ function Room({
         <p className="room-privacy subtle">
           No account needed. Room history is deleted on closure.
         </p>
+        {inviteNotice && (
+          <p role="status" className="notice">
+            {inviteNotice}
+          </p>
+        )}
+        {manualInvite && (
+          <div className="room-invite-fallback">
+            <label htmlFor="room-invite-link">Copy invite link manually</label>
+            <input
+              id="room-invite-link"
+              value={inviteUrl}
+              readOnly
+              onFocus={(event) => event.currentTarget.select()}
+            />
+          </div>
+        )}
         {notice && (
           <p role="status" className="notice">
             {notice}

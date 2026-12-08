@@ -398,6 +398,22 @@ textarea {
 .room-controls button {
   text-align: left;
 }
+.room-countdown {
+  margin: 0.35rem 0 0;
+  color: var(--accent-dark);
+  font-weight: 700;
+}
+.room-countdown .timer {
+  font-size: 1.2rem;
+}
+.room-invite-fallback {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.55rem 0;
+}
+.room-invite-fallback input {
+  width: 100%;
+}
 .timer {
   font-variant-numeric: tabular-nums;
 }
