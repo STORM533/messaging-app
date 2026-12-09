@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
-import { App } from "../../App";
+import { App } from "../../src/App";
 
 it("keeps guest rooms accessible from the signed-out chat screen", async () => {
   render(<App />);
