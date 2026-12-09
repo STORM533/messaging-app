@@ -617,7 +617,9 @@ dialog button {
     max-width: 100%;
   }
   .mode-nav button {
+    min-width: min-content;
     padding-inline: 12px;
+    overflow-wrap: normal;
   }
   .account-name {
     display: none;
