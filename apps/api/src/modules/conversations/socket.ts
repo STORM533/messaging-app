@@ -9,9 +9,9 @@ import {
 } from "../../infrastructure/rate-limits.js";
 import type { AppTokens } from "../auth/tokens.js";
 import { objectId, sendMessageInput } from "../messages/message-input.js";
-import type { ReceiptState } from "../messages/receipts.js";
 import { createPresence } from "../presence/presence.js";
 import { ChatStoreError, type ChatStore } from "./chat-store.js";
+import type { ReceiptState } from "./receipts.js";
 
 const handshake = z.object({ token: z.string().min(1).max(4096) });
 const resumeInput = z.strictObject({
