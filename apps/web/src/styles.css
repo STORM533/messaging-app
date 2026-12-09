@@ -719,6 +719,10 @@ dialog button {
     max-height: 64px;
   }
 
+  .composer textarea {
+    max-height: max(44px, 18dvh);
+  }
+
   .conversation-header {
     margin-bottom: 4px;
     padding-bottom: 4px;
