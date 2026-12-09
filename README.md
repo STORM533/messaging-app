@@ -40,14 +40,17 @@ and keep its MongoDB volume. To enable local sign-in, follow the
 [Google configuration instructions](docs/configuration.md#google-sign-in).
 
 Use **Chats** to sign in and open a conversation using the recipient’s
-exact display name, or enter one display name per line for a group. Use
-**Change display name** in the account controls to update your name. If
+exact display name, or enter one display name per line for a group. Open
+**Account** to edit your display name or sign out. If
 a name matches multiple accounts, ask the recipient for a more specific
 name. Use **Guest rooms** to create a temporary room or join with an
 eight-character code. Configure
 `APP_ORIGIN` and `APP_JWT_KEY` for guest-only use. The host can copy a
 shareable room link from the open room. Guests can open the link and select
 **Join room**. The room shows the remaining time for every participant.
+Use **Theme** to follow your system setting or choose light or dark for
+Chats. Guest rooms always use the violet theme. On phones, **Conversations**
+opens the chat list.
 
 ## Persistent chat
 
@@ -83,12 +86,12 @@ unresponsive device's presence expires within 30 seconds.
 
 ### Block and report
 
-Open **Participants** in a direct chat to block or unblock the other account.
+Open **People** in a direct chat to block or unblock the other account.
 New direct messages pause for both accounts while either block is active.
 The chat’s history stays readable, and shared groups keep their normal
 membership rules. Each account can only remove its own block.
 
-Select **Report conversation** under **Participants** or **Report message**
+Select **Report conversation** under **People** or **Report message**
 on an incoming message. A report records a reason and, when selected, a
 reference to that message. Owners review reports in Atlas Data Explorer
 under the application database’s `reports` collection.
@@ -178,7 +181,11 @@ covers private dashboards for the hosted app.
 | `apps/api/src/infrastructure` | MongoDB, Redis, Socket.IO, and shared rate limits |
 | `apps/api/src/middleware` | HTTP logging and error responses |
 | `apps/api/tests` | Unit, integration, and browser suites |
-| `apps/web` | React and Vite client |
+| `apps/web/src/account` | Sign-in and account views and browser session handling |
+| `apps/web/src/chats` | Inbox, conversation, membership, and moderation views |
+| `apps/web/src/rooms` | Room entry, the live guest room, and host controls |
+| `apps/web/src/messaging` | Shared message timeline, composer, and realtime helpers |
+| `apps/web/tests` | React component tests |
 | `infra` | Compose overlays, proxy, dashboards, and AWS operations |
 | `docs` | Configuration, security, and recovery guides |
 
@@ -206,7 +213,8 @@ Run `npm run test:watch --workspace @messaging-app/api` and
 `npm run test:watch --workspace @messaging-app/web` in separate terminals
 to watch both suites. `npm run test:coverage` generates coverage reports.
 CI requires at least 80% line coverage in core auth, validation, message,
-room, and limiter code. It runs the API suite with MongoDB and Redis. See the [API test guide](apps/api/tests/README.md).
+room, and limiter code. It runs the API suite with MongoDB and Redis. See the [API test guide](apps/api/tests/README.md) and
+[web test guide](apps/web/tests/README.md).
 
 To run the two browser tests, install Chromium, build the app, and point
 the test command at a disposable MongoDB replica set and Redis:
