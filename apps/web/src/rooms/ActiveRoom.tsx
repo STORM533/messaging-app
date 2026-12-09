@@ -34,15 +34,14 @@ export function Room({
   );
   const [clock, setClock] = useState(Date.now);
   const [confirmEnd, setConfirmEnd] = useState(false);
+  const [showRoster, setShowRoster] = useState(false);
   const [timeNotice, setTimeNotice] = useState("");
-  const duration = useRef(30 * 60 * 1000);
-  const lastExpiry = useRef(seat.expiresAt);
+  const defaultLifetime = 30 * 60 * 1000;
+  const totalDuration =
+    defaultLifetime + Math.max(0, state.expiresAt - seat.expiresAt);
   const previousRemaining = useRef(
     Math.max(0, Math.ceil((seat.expiresAt - Date.now()) / 1000)),
   );
-  if (state.expiresAt > lastExpiry.current)
-    duration.current += state.expiresAt - lastExpiry.current;
-  lastExpiry.current = state.expiresAt;
   const { typing, showTyping } = useRemoteTyping();
   const connection = useRef<Socket>(null);
   const onClose = useRef(leave);
@@ -242,34 +241,25 @@ export function Room({
 
   return (
     <section className="workspace room-workspace" aria-label="Guest room">
-      <aside className="sidebar">
-        <h2>
-          Participants <span className="subtle">{state.members.length}/5</span>
-        </h2>
-        <ul className="participants">
-          {state.members.map((id) => (
-            <li key={id}>
-              <span>
+      {showRoster && (
+        <Dialog
+          labelledBy="room-roster-heading"
+          onClose={() => setShowRoster(false)}
+        >
+          <h2 id="room-roster-heading">Room participants</h2>
+          <ul className="participants">
+            {state.members.map((id) => (
+              <li key={id}>
                 {label(id)}
-                {id === guestId && host ? " · Host" : ""}
-              </span>
-              {host && id !== guestId && (
-                <button
-                  type="button"
-                  className="quiet"
-                  disabled={!active}
-                  aria-label={`Remove ${label(id)}`}
-                  onClick={() => {
-                    void operate("room:remove", { guestId: id });
-                  }}
-                >
-                  Remove
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-      </aside>
+                {id === guestId && host && " · Host"}
+              </li>
+            ))}
+          </ul>
+          <button type="button" onClick={() => setShowRoster(false)}>
+            Close
+          </button>
+        </Dialog>
+      )}
       {confirmEnd && (
         <Dialog
           labelledBy="end-room-heading"
@@ -298,8 +288,10 @@ export function Room({
         <header className="conversation-header">
           <div>
             <h1>Room {roomCode}</h1>
-            <p className="room-countdown">
-              <span>{state.members.length}/5 · </span>
+            <div className="room-countdown">
+              <button type="button" onClick={() => setShowRoster(true)}>
+                {state.members.length}/5 people
+              </button>
               <span
                 className="timer"
                 role="timer"
@@ -308,8 +300,8 @@ export function Room({
               >
                 {expiry}
               </span>
-              {state.locked ? " · Locked" : " · Unlocked"}
-            </p>
+              <span>{state.locked ? "Locked" : "Unlocked"}</span>
+            </div>
           </div>
           <div className="button-row">
             <button
@@ -336,7 +328,7 @@ export function Room({
           <div
             className="timer-fill"
             style={{
-              width: `${Math.min(100, Math.max(0, ((state.expiresAt - clock) / duration.current) * 100))}%`,
+              width: `${Math.min(100, Math.max(0, ((state.expiresAt - clock) / totalDuration) * 100))}%`,
             }}
           />
         </div>
@@ -344,6 +336,9 @@ export function Room({
           host={host}
           active={active}
           locked={state.locked}
+          guests={state.members
+            .filter((id) => id !== guestId)
+            .map((id) => ({ id, name: label(id) }))}
           operate={operate}
           confirmEnd={() => setConfirmEnd(true)}
         />
@@ -370,7 +365,7 @@ export function Room({
           </div>
         )}
         {notice && (
-          <p role="status" className="notice">
+          <p role="status" className="notice problem">
             {notice}
           </p>
         )}

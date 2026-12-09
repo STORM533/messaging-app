@@ -21,7 +21,12 @@ export function Timeline<Item extends Message>({
   }, [lastId]);
 
   return (
-    <ol className="timeline" aria-label="Messages" role="log">
+    <ol
+      className="timeline"
+      aria-label="Messages"
+      role="log"
+      aria-relevant="additions"
+    >
       {messages.map((message) => (
         <li
           key={message.id}

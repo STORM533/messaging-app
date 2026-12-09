@@ -12,13 +12,22 @@ import {
   type Profile,
 } from "./account/session";
 
+type Theme = "auto" | "light" | "dark";
+
+function initialTheme(): Theme {
+  try {
+    const saved = localStorage.getItem("murmur-theme");
+    return saved === "light" || saved === "dark" ? saved : "auto";
+  } catch {
+    return "auto";
+  }
+}
+
 export function App() {
   const [mode, setMode] = useState<"chat" | "rooms">(() =>
     new URLSearchParams(location.search).has("room") ? "rooms" : "chat",
   );
-  const [theme, setTheme] = useState<"auto" | "light" | "dark">(
-    () => (localStorage.getItem("murmur-theme") as "light" | "dark") || "auto",
-  );
+  const [theme, setTheme] = useState(initialTheme);
   const [profile, setProfile] = useState<Profile>();
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
@@ -54,9 +63,9 @@ export function App() {
           if (active && generation.current === initialGeneration)
             setProfile(value);
         },
-        (failure: unknown) => {
+        () => {
           if (active && generation.current === initialGeneration)
-            setError(problem(failure));
+            setError("Sign-in didn’t finish. Try again.");
         },
       )
       .finally(() => {
@@ -140,10 +149,14 @@ export function App() {
           <select
             value={theme}
             onChange={(event) => {
-              const value = event.target.value as "auto" | "light" | "dark";
+              const value = event.target.value as Theme;
               setTheme(value);
-              if (value === "auto") localStorage.removeItem("murmur-theme");
-              else localStorage.setItem("murmur-theme", value);
+              try {
+                if (value === "auto") localStorage.removeItem("murmur-theme");
+                else localStorage.setItem("murmur-theme", value);
+              } catch {
+                // The theme can still change for this page without storage.
+              }
             }}
           >
             <option value="auto">System</option>

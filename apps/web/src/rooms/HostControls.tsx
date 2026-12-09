@@ -2,12 +2,14 @@ export function HostControls({
   host,
   active,
   locked,
+  guests,
   operate,
   confirmEnd,
 }: {
   host: boolean;
   active: boolean;
   locked: boolean;
+  guests: { id: string; name: string }[];
   operate: (event: string, extra?: object) => Promise<void>;
   confirmEnd: () => void;
 }) {
@@ -32,11 +34,23 @@ export function HostControls({
               void operate("room:extend", { seconds: 300 });
             }}
           >
-            Extend by 5 minutes
+            Extend +5 min
           </button>
+          {guests.map(({ id, name }) => (
+            <button
+              key={id}
+              type="button"
+              disabled={!active}
+              aria-label={`Remove ${name}`}
+              onClick={() => {
+                void operate("room:remove", { guestId: id });
+              }}
+            >
+              Remove {name}
+            </button>
+          ))}
           <button
             type="button"
-            className="danger"
             disabled={!active}
             onClick={() => {
               confirmEnd();

@@ -49,7 +49,7 @@ test("signs in through the OIDC callback and delivers a persistent chat message"
     await signIn(bob, "bob", baseURL);
     await expect(bob.getByText("No conversations yet.")).toBeVisible();
     const recipient = "Bob Messaging Fixture";
-    await bob.getByRole("button", { name: "Change display name" }).click();
+    await bob.getByRole("button", { name: "Account" }).click();
     await bob
       .getByRole("textbox", { name: "Display name", exact: true })
       .fill(recipient);
@@ -111,20 +111,21 @@ test("signs in through the OIDC callback and delivers a persistent chat message"
       .selectOption("harassment");
     await bob.getByRole("button", { name: "Submit report" }).click();
     await expect(bob.getByText("Report submitted.")).toBeVisible();
-    await bob.getByRole("button", { name: "Participants" }).click();
+    await bob.getByRole("button", { name: "People" }).click();
     await bob.getByRole("button", { name: "Block", exact: true }).click();
     await bob.getByRole("button", { name: "Confirm block" }).click();
     await expect(
       bob.getByRole("textbox", { name: "Message" }),
     ).not.toBeEditable();
     await expect(
-      page.getByText("This conversation is unavailable."),
+      page.getByText("Sending is unavailable in this chat."),
     ).toBeVisible();
     await expect(
       page.getByRole("textbox", { name: "Message" }),
     ).not.toBeEditable();
     await expect(timeline.getByText(message)).toBeVisible();
     await bob.getByRole("button", { name: "Unblock" }).click();
+    await bob.getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "Message" })).toBeEditable();
     const afterUnblock = "A new message after unblocking";
     await send(page, afterUnblock);
@@ -142,9 +143,10 @@ test("signs in through the OIDC callback and delivers a persistent chat message"
       (response) => new URL(response.url()).pathname === "/auth/logout",
     );
     try {
+      await bob.getByRole("button", { name: "Account" }).click();
       await bob.getByRole("button", { name: "Sign out" }).click();
       await expect(
-        bob.getByRole("heading", { name: "Chats", exact: true }),
+        bob.getByRole("heading", { name: "Chats that stay.", exact: true }),
       ).toBeVisible();
       await expect(bob.getByRole("textbox", { name: "Message" })).toHaveCount(
         0,
@@ -228,12 +230,12 @@ test("creates, joins, messages and expires a temporary guest room", async ({
     ).toBeVisible();
     await expect(timer).not.toHaveText(timeAtJoin);
     await expect(copied).toHaveCount(0, { timeout: 6_500 });
-    await expect(
-      guest.getByText("This room has expired or closed."),
-    ).toBeVisible({ timeout: 15_000 });
-    await expect(
-      page.getByText("This room has expired or closed."),
-    ).toBeVisible({ timeout: 15_000 });
+    await expect(guest.getByText("This room has expired.")).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(page.getByText("This room has expired.")).toBeVisible({
+      timeout: 15_000,
+    });
   } finally {
     await peer.close();
   }

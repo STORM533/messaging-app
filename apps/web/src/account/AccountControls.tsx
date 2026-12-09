@@ -54,7 +54,7 @@ export function AccountControls({
             <h2 id="account-heading">Change display name</h2>
             <p>Current name: {profile.displayName ?? profile.email}</p>
             {error && (
-              <p role="alert" className="notice error field-error">
+              <p role="alert" className="field-error">
                 {error}
               </p>
             )}

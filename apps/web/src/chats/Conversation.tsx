@@ -408,8 +408,8 @@ export function Conversation({
             : "Sending is unavailable in this chat."}
         </p>
       )}
-      {notice && (
-        <p role="status" className="notice">
+      {notice && !chat.blocked && (
+        <p role="status" className="notice problem">
           {notice}{" "}
           {gateway.connected && (
             <button

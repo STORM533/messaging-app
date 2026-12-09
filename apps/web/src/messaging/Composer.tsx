@@ -109,9 +109,9 @@ export function Composer({
         </button>
       </div>
       <div className="composer-actions">
-        <span id={infoId} className={bytes > 2000 ? "notice error" : "subtle"}>
-          {bytes.toLocaleString()} / 2000 bytes
-          {bytes > 2000 ? " — Message is too long." : ""}
+        <span id={infoId} className={bytes > 2000 ? "field-error" : "subtle"}>
+          {bytes} / 2000 bytes
+          {bytes > 2000 ? " — Too long, shorten your message." : ""}
         </span>
       </div>
       {error && (

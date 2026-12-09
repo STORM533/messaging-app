@@ -19,6 +19,14 @@ export function NewChat({ created }: { created: (chat: Chat) => void }) {
           .map((value) => value.trim())
           .filter(Boolean)
       : [members.trim()];
+    if (group && !name.trim()) {
+      setError("Enter a group name.");
+      return;
+    }
+    if (group && !names.length) {
+      setError("Add at least one participant display name.");
+      return;
+    }
     if (
       names.some((value) => !value || value.length > 200) ||
       !names.length ||
@@ -91,14 +99,14 @@ export function NewChat({ created }: { created: (chat: Chat) => void }) {
           />
         )}
       </label>
-      <button type="submit" className="primary" disabled={working}>
-        Create chat
-      </button>
       {error && (
-        <p role="alert" className="notice error">
+        <p role="alert" className="field-error">
           {error}
         </p>
       )}
+      <button type="submit" className="primary" disabled={working}>
+        Create chat
+      </button>
     </form>
   );
 }

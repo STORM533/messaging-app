@@ -57,7 +57,7 @@ export function ModerationDialogs({
         >
           <h2 id="people-heading">People</h2>
           {error && !confirmBlock && !reporting && (
-            <p role="alert" className="notice error field-error">
+            <p role="alert" className="field-error">
               {error}
             </p>
           )}
@@ -69,6 +69,8 @@ export function ModerationDialogs({
               <li key={id}>
                 <span>{displayName(id)}</span>
                 <span className="subtle">
+                  {chat.type === "group" &&
+                    (id === chat.createdBy ? "Creator · " : "Member · ")}
                   {online[id] ? "Online" : "Offline"}
                 </span>
               </li>
@@ -105,7 +107,7 @@ export function ModerationDialogs({
               >
                 <h2 id="block-heading">Block this participant?</h2>
                 {error && (
-                  <p role="alert" className="notice error field-error">
+                  <p role="alert" className="field-error">
                     {error}
                   </p>
                 )}
@@ -153,7 +155,7 @@ export function ModerationDialogs({
               Report {reportMessage ? "message" : "conversation"}
             </h2>
             {error && (
-              <p role="alert" className="notice error field-error">
+              <p role="alert" className="field-error">
                 {error}
               </p>
             )}
