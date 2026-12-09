@@ -168,6 +168,20 @@ The [AWS runbook](infra/aws/demo-host.md) covers the Atlas-backed host, stable
 IPv4, certificate delivery, private Redis, and cleanup. The [monitoring guide](docs/monitoring.md#inspect-an-aws-host-over-session-manager)
 covers private dashboards for the hosted app.
 
+## Repository layout
+
+| Path | Responsibility |
+| --- | --- |
+| `apps/api/src/modules/auth` | Google sign-in, app sessions, and account data |
+| `apps/api/src/modules/conversations` | Direct and group membership, message history, receipts, and moderation |
+| `apps/api/src/modules/rooms` | Guest seats, room lifetime, and live room messages |
+| `apps/api/src/infrastructure` | MongoDB, Redis, Socket.IO, and shared rate limits |
+| `apps/api/src/middleware` | HTTP logging and error responses |
+| `apps/api/tests` | Unit, integration, and browser suites |
+| `apps/web` | React and Vite client |
+| `infra` | Compose overlays, proxy, dashboards, and AWS operations |
+| `docs` | Configuration, security, and recovery guides |
+
 ## Develop and verify
 
 Use Node.js `24.22.1` (see `.nvmrc`) and npm `12.2.1`. The repository
@@ -192,7 +206,7 @@ Run `npm run test:watch --workspace @messaging-app/api` and
 `npm run test:watch --workspace @messaging-app/web` in separate terminals
 to watch both suites. `npm run test:coverage` generates coverage reports.
 CI requires at least 80% line coverage in core auth, validation, message,
-room, and limiter code. It runs the API suite with MongoDB and Redis.
+room, and limiter code. It runs the API suite with MongoDB and Redis. See the [API test guide](apps/api/tests/README.md).
 
 To run the two browser tests, install Chromium, build the app, and point
 the test command at a disposable MongoDB replica set and Redis:
