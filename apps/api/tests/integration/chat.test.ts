@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import mongoose from "mongoose";
-import { createClient } from "redis";
 import { io, type Socket } from "socket.io-client";
 import request from "supertest";
 import { expect, it, vi } from "vitest";
@@ -11,6 +10,8 @@ import { createAppTokens } from "../../src/modules/auth/tokens.js";
 import { createChatStore } from "../../src/modules/conversations/chat-store.js";
 import { createRealtimeServer } from "../../src/infrastructure/websocket/server.js";
 import { attachChatSocket } from "../../src/modules/conversations/socket.js";
+import { connectTestMongo, connectTestRedis } from "../helpers/datastores.js";
+import { connectTestSocket, listenOnLoopback } from "../helpers/realtime.js";
 
 const mongoUrl = process.env.TEST_CHAT_MONGODB_URI;
 const redisUrl = process.env.TEST_OIDC_REDIS_URL;
@@ -21,14 +22,8 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
   async () => {
     if (!mongoUrl || !redisUrl)
       throw new Error("Expected a disposable MongoDB replica set and Redis");
-    const mongo = await mongoose
-      .createConnection(mongoUrl, {
-        dbName: "m2_chat_" + randomUUID().replaceAll("-", ""),
-        serverSelectionTimeoutMS: 3000,
-      })
-      .asPromise();
-    const redis = createClient({ url: redisUrl });
-    await redis.connect();
+    const mongo = await connectTestMongo(mongoUrl, "m2_chat_");
+    const redis = await connectTestRedis(redisUrl);
     const sockets: Socket[] = [];
     const tokens = createAppTokens(origin, new Uint8Array(32).fill(19));
     const chats = createChatStore(mongo);
@@ -78,17 +73,10 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
         { guestId: randomUUID(), roomCode: "ABCDEFG2" },
         new Date(Date.now() + 60_000),
       );
-      await new Promise<void>((resolve) =>
-        server.listen(0, "127.0.0.1", resolve),
-      );
-      const address = server.address();
-      if (!address || typeof address === "string")
-        throw new Error("Expected a TCP address");
-
-      const port = address.port;
+      const base = await listenOnLoopback(server);
 
       async function connect(token: string, requestOrigin = origin) {
-        const socket = io(`http://127.0.0.1:${port}/chat`, {
+        const socket = io(`${base}/chat`, {
           auth: { token },
           transports: ["websocket"],
           extraHeaders: { Origin: requestOrigin },
@@ -97,12 +85,7 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
           timeout: 1000,
         });
         sockets.push(socket);
-        await new Promise<void>((resolve, reject) => {
-          socket.once("connect", resolve);
-          socket.once("connect_error", reject);
-          socket.connect();
-        });
-        return socket;
+        return connectTestSocket(socket);
       }
 
       const client = request(server);

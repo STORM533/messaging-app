@@ -1,8 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { SignJWT } from "jose";
-import mongoose from "mongoose";
-import { createClient } from "redis";
 import { Manager, type Socket } from "socket.io-client";
 import request from "supertest";
 import { expect, it, vi } from "vitest";
@@ -21,6 +19,8 @@ import {
   createActiveRoomCount,
   createRoomStore,
 } from "../../src/modules/rooms/store.js";
+import { connectTestMongo, connectTestRedis } from "../helpers/datastores.js";
+import { connectTestSocket, listenOnLoopback } from "../helpers/realtime.js";
 
 const mongoUrl = process.env.TEST_CHAT_MONGODB_URI;
 const redisUrl = process.env.TEST_OIDC_REDIS_URL;
@@ -37,14 +37,8 @@ const seat = z.object({
 async function fixture(lifetime: number, reservation = 30_000, replicas = 1) {
   if (!mongoUrl || !redisUrl)
     throw new Error("Expected isolated MongoDB and Redis");
-  const mongo = await mongoose
-    .createConnection(mongoUrl, {
-      dbName: "m3_room_" + randomUUID().replaceAll("-", ""),
-      serverSelectionTimeoutMS: 3000,
-    })
-    .asPromise();
-  const redis = createClient({ url: redisUrl });
-  await redis.connect();
+  const mongo = await connectTestMongo(mongoUrl, "m3_room_");
+  const redis = await connectTestRedis(redisUrl);
   const duplicates = vi.spyOn(redis, "duplicate");
   const tokens = createAppTokens(origin, signingKey);
   const rooms = createRoomStore(redis, tokens, lifetime, reservation);
@@ -90,12 +84,7 @@ async function fixture(lifetime: number, reservation = 30_000, replicas = 1) {
       );
       attachRoomSocket(gateway, rooms, tokens, undefined, limits, metrics);
       fanout?.attach(gateway);
-      await new Promise<void>((resolve) =>
-        server.listen(0, "127.0.0.1", resolve),
-      );
-      const address = server.address();
-      if (!address || typeof address === "string")
-        throw new Error("Missing test server address");
+      const base = await listenOnLoopback(server);
       await request(server).get("/healthz").expect(200);
       await vi.waitFor(() => expect(fanout?.isReady() ?? true).toBe(true), {
         timeout: 2000,
@@ -104,7 +93,7 @@ async function fixture(lifetime: number, reservation = 30_000, replicas = 1) {
         server,
         gateway,
         fanout,
-        base: `http://127.0.0.1:${address.port}`,
+        base,
       };
     }),
   );
@@ -145,12 +134,7 @@ async function fixture(lifetime: number, reservation = 30_000, replicas = 1) {
   ) {
     const socket = manager.socket(namespace, { auth: { token } });
     sockets.push(socket);
-    await new Promise<void>((resolve, reject) => {
-      socket.once("connect", resolve);
-      socket.once("connect_error", reject);
-      socket.connect();
-    });
-    return socket;
+    return connectTestSocket(socket);
   }
 
   return {
