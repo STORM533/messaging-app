@@ -47,4 +47,3 @@ export function Timeline<Item extends Message>({
     </ol>
   );
 }
-

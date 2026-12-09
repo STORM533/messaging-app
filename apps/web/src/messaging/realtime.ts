@@ -15,4 +15,3 @@ export function useRemoteTyping() {
   useEffect(() => () => clearTimeout(timer.current), []);
   return { typing, showTyping };
 }
-

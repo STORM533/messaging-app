@@ -20,11 +20,11 @@ export interface RoomMessage extends Message {
   guestNumber?: number;
 }
 const closeText: Record<string, string> = {
-  ended: "The host ended this room.",
-  removed: "The host removed you from this room.",
+  ended: "The host ended the room.",
+  removed: "The host removed you from the room.",
   empty: "You left the room.",
   left: "You left the room.",
-  expired: "This room has expired or closed.",
+  expired: "This room has expired.",
 };
 
 export function Rooms() {
@@ -50,7 +50,7 @@ export function Rooms() {
       setFailed(true);
       setNotice(
         error instanceof ApiError && error.status === 404
-          ? "This room has expired or closed."
+          ? "This room has expired."
           : problem(error),
       );
     } finally {
@@ -119,6 +119,9 @@ export function Rooms() {
               required
               placeholder="8-character code"
             />
+            <p className="subtle">
+              Codes are 8 characters: letters A–Z and digits 2–7.
+            </p>
             <button
               type="submit"
               className="primary"
@@ -140,4 +143,3 @@ export function Rooms() {
     </section>
   );
 }
-

@@ -1,3 +1,4 @@
+import { Dialog } from "../ui/Dialog";
 import { NewChat } from "./NewChatForm";
 import {
   useCallback,
@@ -100,7 +101,7 @@ export function Chats({ profile }: { profile: Profile }) {
   const [drawer, setDrawer] = useState(false);
   const drawerButton = useRef<HTMLButtonElement>(null);
   const drawerHeading = useRef<HTMLHeadingElement>(null);
-  const drawerSidebar = useRef<HTMLElement>(null);
+  const drawerSidebar = useRef<HTMLDialogElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const refreshVersion = useRef(0);
   const selectedChat = useRef(selected);
@@ -108,17 +109,19 @@ export function Chats({ profile }: { profile: Profile }) {
 
   useEffect(() => {
     const mobile = window.matchMedia("(max-width: 760px)");
-    if (drawer && mobile.matches) {
-      drawerHeading.current?.focus();
-    }
-    function handleViewportChange(event: MediaQueryListEvent) {
-      if (drawer && !event.matches) {
-        setDrawer(false);
+    const sidebar = drawerSidebar.current;
+    if (!sidebar) return;
+    function sync() {
+      if (!sidebar) return;
+      if (sidebar.open) sidebar.close();
+      if (mobile.matches && drawer) {
+        sidebar.showModal();
         drawerHeading.current?.focus();
-      }
+      } else if (!mobile.matches) sidebar.show();
     }
-    mobile.addEventListener("change", handleViewportChange);
-    return () => mobile.removeEventListener("change", handleViewportChange);
+    sync();
+    mobile.addEventListener("change", sync);
+    return () => mobile.removeEventListener("change", sync);
   }, [drawer]);
 
   function closeDrawer() {
@@ -225,17 +228,13 @@ export function Chats({ profile }: { profile: Profile }) {
         }
       }}
     >
-      {drawer && (
-        <button
-          type="button"
-          className="drawer-backdrop"
-          aria-hidden="true"
-          onClick={closeDrawer}
-          tabIndex={-1}
-        />
-      )}
-      <aside
+      <dialog
         ref={drawerSidebar}
+        aria-label="Conversations"
+        onCancel={(event) => {
+          event.preventDefault();
+          closeDrawer();
+        }}
         className={drawer ? "sidebar drawer-open" : "sidebar"}
         id="conversation-list"
       >
@@ -287,7 +286,11 @@ export function Chats({ profile }: { profile: Profile }) {
             Loading conversations…
           </p>
         )}
-        {chats?.length === 0 && <p className="subtle">No conversations yet.</p>}
+        {chats?.length === 0 && (
+          <p className="subtle">
+            No conversations yet. Start one with New chat.
+          </p>
+        )}
         <ul className="chat-list">
           {chats?.map((chat) => (
             <li key={chat.id}>
@@ -315,7 +318,7 @@ export function Chats({ profile }: { profile: Profile }) {
             </li>
           ))}
         </ul>
-      </aside>
+      </dialog>
       <div className="conversation">
         <button
           type="button"
@@ -523,7 +526,9 @@ function Conversation({
     function onDisconnect() {
       if (!active) return;
       setConnected(false);
-      setNotice("Reconnecting…");
+      setNotice(
+        "Reconnecting… your draft is safe. We’ll catch up when you’re back.",
+      );
     }
 
     function onConnectError(failure: ConnectionFailure) {
@@ -709,11 +714,15 @@ function Conversation({
           aria-expanded={showPeople}
           onClick={() => setShowPeople(!showPeople)}
         >
-          Participants
+          People
         </button>
       </header>
       {showPeople && (
-        <div className="people-panel">
+        <Dialog className="people-panel" onClose={() => setShowPeople(false)}>
+          <h2>People</h2>
+          <button type="button" onClick={() => setShowPeople(false)}>
+            Close
+          </button>
           <ul className="participants">
             {chat.members.map((id) => (
               <li key={id}>
@@ -749,11 +758,9 @@ function Conversation({
               Report conversation
             </button>
             {confirmBlock && (
-              <div>
-                <p>
-                  Block this participant? You can still view your message
-                  history.
-                </p>
+              <Dialog onClose={() => setConfirmBlock(false)}>
+                <h2>Block this participant?</h2>
+                <p>Neither of you can send until it’s lifted. History stays.</p>
                 <button
                   type="button"
                   disabled={moderating}
@@ -768,7 +775,7 @@ function Conversation({
                 >
                   Cancel
                 </button>
-              </div>
+              </Dialog>
             )}
           </div>
           {chat.type === "group" && chat.createdBy === profile.id && (
@@ -779,50 +786,56 @@ function Conversation({
               displayName={displayName}
             />
           )}
-        </div>
+        </Dialog>
       )}
       {reporting && (
-        <form
-          className="people-panel moderation-report"
-          onSubmit={(event) => void submitReport(event)}
+        <Dialog
+          className="moderation-report"
+          onClose={() => {
+            setReporting(false);
+            setReason("");
+            setReportMessage("");
+          }}
         >
-          <h2>Report {reportMessage ? "message" : "conversation"}</h2>
-          {reportMessage && (
-            <p>
-              Selected message:{" "}
-              {messages.find((message) => message.id === reportMessage)?.body}
-            </p>
-          )}
-          <label>
-            Reason
-            <select
-              required
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
+          <form onSubmit={(event) => void submitReport(event)}>
+            <h2>Report {reportMessage ? "message" : "conversation"}</h2>
+            {reportMessage && (
+              <p>
+                Selected message:{" "}
+                {messages.find((message) => message.id === reportMessage)?.body}
+              </p>
+            )}
+            <label>
+              Reason
+              <select
+                required
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+              >
+                <option value="">Choose a reason</option>
+                <option value="spam">Spam</option>
+                <option value="harassment">Harassment</option>
+                <option value="threats">Threats</option>
+                <option value="other">Other</option>
+              </select>
+            </label>
+            <p>Submit this report for review?</p>
+            <button type="submit" disabled={moderating || !reason}>
+              Submit report
+            </button>{" "}
+            <button
+              type="button"
+              disabled={moderating}
+              onClick={() => {
+                setReporting(false);
+                setReason("");
+                setReportMessage("");
+              }}
             >
-              <option value="">Choose a reason</option>
-              <option value="spam">Spam</option>
-              <option value="harassment">Harassment</option>
-              <option value="threats">Threats</option>
-              <option value="other">Other</option>
-            </select>
-          </label>
-          <p>Submit this report for review?</p>
-          <button type="submit" disabled={moderating || !reason}>
-            Submit report
-          </button>{" "}
-          <button
-            type="button"
-            disabled={moderating}
-            onClick={() => {
-              setReporting(false);
-              setReason("");
-              setReportMessage("");
-            }}
-          >
-            Cancel
-          </button>
-        </form>
+              Cancel
+            </button>
+          </form>
+        </Dialog>
       )}
       {moderationStatus && (
         <p role="status" className="notice">
@@ -833,7 +846,7 @@ function Conversation({
         <p role="status" className="notice">
           {chat.blockedByMe
             ? "You blocked this participant. Unblock to send messages."
-            : "This conversation is unavailable."}
+            : "Sending is unavailable in this chat."}
         </p>
       )}
       {notice && (

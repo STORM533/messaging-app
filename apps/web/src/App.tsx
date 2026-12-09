@@ -1,18 +1,22 @@
+import { Dialog } from "./ui/Dialog";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { problem } from "./api";
-import { Chats } from "./chats";
-import { Rooms } from "./rooms";
+import { problem } from "./api/client";
+import { Chats } from "./chats/ChatsScreen";
+import { Rooms } from "./rooms/RoomsScreen";
 import {
   accountRequest,
   currentProfile,
   sessionChanges,
   signOut,
   type Profile,
-} from "./session";
+} from "./account/session";
 
 export function App() {
   const [mode, setMode] = useState<"chat" | "rooms">(() =>
     new URLSearchParams(location.search).has("room") ? "rooms" : "chat",
+  );
+  const [theme, setTheme] = useState<"auto" | "light" | "dark">(
+    () => (localStorage.getItem("murmur-theme") as "light" | "dark") || "auto",
   );
   const [profile, setProfile] = useState<Profile>();
   const [loading, setLoading] = useState(true);
@@ -105,11 +109,14 @@ export function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div
+      className="app-shell"
+      data-mode={mode === "chat" ? "chats" : "guest"}
+      data-theme={theme === "auto" ? undefined : theme}
+    >
       <header className="topbar">
         <a className="brand" href="/" aria-label="Messaging App home">
-          <span className="brand-icon" aria-hidden="true" />
-          Messaging App
+          Murmur
         </a>
         <nav aria-label="Messaging modes" className="mode-nav">
           <button
@@ -127,74 +134,91 @@ export function App() {
             Guest rooms
           </button>
         </nav>
+        <label className="theme-picker">
+          Theme{" "}
+          <select
+            value={theme}
+            onChange={(event) => {
+              const value = event.target.value as "auto" | "light" | "dark";
+              setTheme(value);
+              if (value === "auto") localStorage.removeItem("murmur-theme");
+              else localStorage.setItem("murmur-theme", value);
+            }}
+          >
+            <option value="auto">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
         {profile && (
           <div className="account">
             <span className="account-name">
               {profile.displayName ?? profile.email}
             </span>
-            {editing ? (
-              <form
-                onSubmit={(event) => {
-                  void saveName(event);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape" && !saving) {
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => {
+                setName(profile.displayName ?? "");
+                setError("");
+                setEditing(true);
+              }}
+            >
+              Account
+            </button>
+            {editing && (
+              <Dialog
+                onClose={() => {
+                  if (!saving) {
                     setEditing(false);
                     setError("");
                   }
                 }}
               >
-                <label>
-                  Display name
-                  <input
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    maxLength={200}
-                    required
-                    autoFocus
-                  />
-                </label>
-                <button type="submit" disabled={saving}>
-                  Save name
-                </button>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => {
-                    setEditing(false);
-                    setError("");
-                  }}
-                >
-                  Cancel
-                </button>
-              </form>
-            ) : (
-              <button
-                type="button"
-                className="quiet"
-                onClick={() => {
-                  setName(profile.displayName ?? "");
-                  setError("");
-                  setEditing(true);
-                }}
-              >
-                Change display name
-              </button>
+                <form onSubmit={(event) => void saveName(event)}>
+                  <h2>Change display name</h2>
+                  <p>Current name: {profile.displayName ?? profile.email}</p>
+                  <label>
+                    Display name
+                    <input
+                      value={name}
+                      onChange={(event) => setName(event.target.value)}
+                      maxLength={200}
+                      required
+                      autoFocus
+                    />
+                  </label>
+                  {error && (
+                    <p role="alert" className="notice error">
+                      {error}
+                    </p>
+                  )}
+                  <div className="button-row">
+                    <button type="submit" className="primary" disabled={saving}>
+                      Save name
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => {
+                        setEditing(false);
+                        setError("");
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button type="button" onClick={() => void logout()}>
+                      Sign out
+                    </button>
+                  </div>
+                </form>
+              </Dialog>
             )}
-            <button
-              type="button"
-              className="quiet"
-              onClick={() => {
-                void logout();
-              }}
-            >
-              Sign out
-            </button>
           </div>
         )}
       </header>
       <main className="content">
-        {error && (
+        {error && !editing && (
           <p role="alert" className="notice error">
             {error}
           </p>
@@ -205,6 +229,7 @@ export function App() {
           ) : (
             <section className="signin entry" aria-labelledby="signin-title">
               <h1 id="signin-title">Chats</h1>
+              <h2>Chats that stay.</h2>
               <p>
                 Sign in to start a direct or group conversation and keep your
                 message history.
@@ -231,7 +256,7 @@ export function App() {
                 className="quiet"
                 onClick={() => setMode("rooms")}
               >
-                Open a guest room
+                Try a guest room
               </button>
             </section>
           ))}

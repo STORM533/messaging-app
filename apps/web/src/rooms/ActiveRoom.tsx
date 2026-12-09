@@ -1,8 +1,20 @@
+import { Dialog } from "../ui/Dialog";
 import { problem } from "../api/client";
 import { useEffect, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
-import { adjectives, animals, uniqueNamesGenerator } from "unique-names-generator";
-import { call, Composer, mergeMessages, Timeline, useRemoteTyping, type Draft } from "../messaging";
+import {
+  adjectives,
+  animals,
+  uniqueNamesGenerator,
+} from "unique-names-generator";
+import {
+  call,
+  Composer,
+  mergeMessages,
+  Timeline,
+  useRemoteTyping,
+  type Draft,
+} from "../messaging";
 import type { State, Seat, RoomMessage } from "./RoomsScreen";
 
 export function Room({
@@ -24,6 +36,16 @@ export function Room({
     undefined,
   );
   const [clock, setClock] = useState(Date.now);
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const [timeNotice, setTimeNotice] = useState("");
+  const duration = useRef(30 * 60 * 1000);
+  const lastExpiry = useRef(seat.expiresAt);
+  const previousRemaining = useRef(
+    Math.max(0, Math.ceil((seat.expiresAt - Date.now()) / 1000)),
+  );
+  if (state.expiresAt > lastExpiry.current)
+    duration.current += state.expiresAt - lastExpiry.current;
+  lastExpiry.current = state.expiresAt;
   const { typing, showTyping } = useRemoteTyping();
   const connection = useRef<Socket>(null);
   const onClose = useRef(leave);
@@ -82,7 +104,9 @@ export function Room({
           return;
         }
         setReady(false);
-        setNotice("Reconnecting…");
+        setNotice(
+          "Reconnecting… your draft is safe. We’ll catch up when you’re back.",
+        );
       }
     });
     socket.on(
@@ -135,7 +159,7 @@ export function Room({
   }, [guestId, guestToken, roomCode, showTyping]);
 
   const remaining = Math.max(0, Math.ceil((state.expiresAt - clock) / 1000));
-  const expiry = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")}`;
+  const expiry = `${String(Math.floor(remaining / 60)).padStart(2, "0")}:${String(remaining % 60).padStart(2, "0")}`;
   const active = ready && remaining > 0;
   const legacyGuests = [
     ...new Set(
@@ -147,6 +171,15 @@ export function Room({
       ].filter((id) => !state.guestNumbers?.[id]),
     ),
   ].sort();
+
+  useEffect(() => {
+    const previous = previousRemaining.current;
+    if (previous > 300 && remaining <= 300)
+      setTimeNotice("5 minutes remaining.");
+    else if (previous > 60 && remaining <= 60)
+      setTimeNotice("1 minute remaining.");
+    previousRemaining.current = remaining;
+  }, [remaining]);
 
   function label(id: string, number = state.guestNumbers?.[id]) {
     if (id === guestId) return "You";
@@ -244,6 +277,7 @@ export function Room({
             <button
               type="button"
               disabled={!active}
+              aria-pressed={state.locked}
               onClick={() => {
                 void operate("room:lock", { locked: !state.locked });
               }}
@@ -264,19 +298,42 @@ export function Room({
               className="danger"
               disabled={!active}
               onClick={() => {
-                void operate("room:end");
+                setConfirmEnd(true);
               }}
             >
               End room
             </button>
           </div>
         )}
+        {!host && <p className="subtle">Only the host can manage this room.</p>}
       </aside>
+      {confirmEnd && (
+        <Dialog onClose={() => setConfirmEnd(false)}>
+          <h2>End room?</h2>
+          <p>Everyone will leave and the room will close.</p>
+          <div className="button-row">
+            <button
+              type="button"
+              className="danger"
+              onClick={() => {
+                setConfirmEnd(false);
+                void operate("room:end");
+              }}
+            >
+              Confirm end room
+            </button>
+            <button type="button" onClick={() => setConfirmEnd(false)}>
+              Cancel
+            </button>
+          </div>
+        </Dialog>
+      )}
       <div className="conversation">
         <header className="conversation-header">
           <div>
             <h1>Room {roomCode}</h1>
             <p className="room-countdown">
+              <span>{state.members.length}/5 · </span>
               <span>Time remaining </span>
               <span
                 className="timer"
@@ -286,7 +343,7 @@ export function Room({
               >
                 {expiry}
               </span>
-              {state.locked ? " · Locked" : ""}
+              {state.locked ? " · Locked" : " · Unlocked"}
             </p>
           </div>
           <div className="button-row">
@@ -310,6 +367,20 @@ export function Room({
             </button>
           </div>
         </header>
+        <div className="timer-track" aria-hidden="true">
+          <div
+            className="timer-fill"
+            style={{
+              width: `${Math.min(100, Math.max(0, ((state.expiresAt - clock) / duration.current) * 100))}%`,
+            }}
+          />
+        </div>
+        {remaining <= 120 && (
+          <p className="notice">Less than 2 minutes remaining.</p>
+        )}
+        <p role="status" className="sr-only">
+          {timeNotice}
+        </p>
         <p className="room-privacy subtle">
           No account needed. Room history is deleted on closure.
         </p>

@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import type { Draft } from "./messages";
 
 export function Composer({
@@ -89,19 +96,21 @@ export function Composer({
         rows={2}
         value={body}
         onChange={(event) => change(event.target.value)}
-        readOnly={sending || disabled}
+        disabled={disabled}
+        readOnly={sending}
       />
       <div className="composer-actions">
         <span id={infoId} className={bytes > 2000 ? "notice error" : "subtle"}>
-          {bytes.toLocaleString()} / 2,000 bytes
+          {bytes.toLocaleString()} / 2000 bytes
+          {bytes > 2000 ? " — Message is too long." : ""}
         </span>
         <button type="submit" className="primary" disabled={!canSend}>
-          {sending ? "Sending…" : "Send"}
+          {sending ? "Sending…" : failed.current ? "Retry" : "Send"}
         </button>
       </div>
       {error && (
         <p role="alert" className="notice error">
-          {error}
+          Not sent. {error}
         </p>
       )}
     </form>

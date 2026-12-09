@@ -60,17 +60,16 @@ export function describeFailure({
       : "Too many requests. Try again shortly.";
   const errors: Record<string, string> = {
     chat_unavailable: "This conversation is unavailable.",
-    closed: "This room has expired or closed.",
-    full: "This room already has five participants.",
-    locked: "The host has locked this room.",
+    closed: "This room isn’t available.",
+    full: "This room is full (5 of 5).",
+    locked: "This room is locked by the host.",
     forbidden: "This action is only available to the host.",
     invalid_guest: "That guest has already left.",
     invalid_request: "Check the details and try again.",
     not_found: "You no longer have access to this chat.",
-    recipient_not_found:
-      "No account has that display name. Check the name and try again.",
+    recipient_not_found: "No one has that display name.",
     ambiguous_name:
-      "More than one account has that display name. Ask for a more specific display name.",
+      "More than one person matches. Ask them for a more specific display name.",
     unauthorized: "Your access has expired.",
     unavailable: "The service is temporarily unavailable. Try again.",
   };

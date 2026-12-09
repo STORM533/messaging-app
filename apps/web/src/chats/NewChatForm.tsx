@@ -102,4 +102,3 @@ export function NewChat({ created }: { created: (chat: Chat) => void }) {
     </form>
   );
 }
-
