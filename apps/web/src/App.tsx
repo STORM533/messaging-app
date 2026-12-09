@@ -1,19 +1,33 @@
+import { AccountControls } from "./account/AccountControls";
+import { SignInView } from "./account/SignInView";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { problem } from "./api";
-import { Chats } from "./chats";
-import { Rooms } from "./rooms";
+import { problem } from "./api/client";
+import { Chats } from "./chats/ChatsScreen";
+import { Rooms } from "./rooms/RoomsScreen";
 import {
   accountRequest,
   currentProfile,
   sessionChanges,
   signOut,
   type Profile,
-} from "./session";
+} from "./account/session";
+
+type Theme = "auto" | "light" | "dark";
+
+function initialTheme(): Theme {
+  try {
+    const saved = localStorage.getItem("murmur-theme");
+    return saved === "light" || saved === "dark" ? saved : "auto";
+  } catch {
+    return "auto";
+  }
+}
 
 export function App() {
   const [mode, setMode] = useState<"chat" | "rooms">(() =>
     new URLSearchParams(location.search).has("room") ? "rooms" : "chat",
   );
+  const [theme, setTheme] = useState(initialTheme);
   const [profile, setProfile] = useState<Profile>();
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
@@ -49,9 +63,9 @@ export function App() {
           if (active && generation.current === initialGeneration)
             setProfile(value);
         },
-        (failure: unknown) => {
+        () => {
           if (active && generation.current === initialGeneration)
-            setError(problem(failure));
+            setError("Sign-in didn’t finish. Try again.");
         },
       )
       .finally(() => {
@@ -105,11 +119,14 @@ export function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div
+      className="app-shell"
+      data-mode={mode === "chat" ? "chats" : "guest"}
+      data-theme={theme === "auto" ? undefined : theme}
+    >
       <header className="topbar">
         <a className="brand" href="/" aria-label="Messaging App home">
-          <span className="brand-icon" aria-hidden="true" />
-          Messaging App
+          Murmur
         </a>
         <nav aria-label="Messaging modes" className="mode-nav">
           <button
@@ -127,74 +144,43 @@ export function App() {
             Guest rooms
           </button>
         </nav>
+        <label className="theme-picker">
+          Theme{" "}
+          <select
+            value={theme}
+            onChange={(event) => {
+              const value = event.target.value as Theme;
+              setTheme(value);
+              try {
+                if (value === "auto") localStorage.removeItem("murmur-theme");
+                else localStorage.setItem("murmur-theme", value);
+              } catch {
+                // The theme can still change for this page without storage.
+              }
+            }}
+          >
+            <option value="auto">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
         {profile && (
-          <div className="account">
-            <span className="account-name">
-              {profile.displayName ?? profile.email}
-            </span>
-            {editing ? (
-              <form
-                onSubmit={(event) => {
-                  void saveName(event);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape" && !saving) {
-                    setEditing(false);
-                    setError("");
-                  }
-                }}
-              >
-                <label>
-                  Display name
-                  <input
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    maxLength={200}
-                    required
-                    autoFocus
-                  />
-                </label>
-                <button type="submit" disabled={saving}>
-                  Save name
-                </button>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => {
-                    setEditing(false);
-                    setError("");
-                  }}
-                >
-                  Cancel
-                </button>
-              </form>
-            ) : (
-              <button
-                type="button"
-                className="quiet"
-                onClick={() => {
-                  setName(profile.displayName ?? "");
-                  setError("");
-                  setEditing(true);
-                }}
-              >
-                Change display name
-              </button>
-            )}
-            <button
-              type="button"
-              className="quiet"
-              onClick={() => {
-                void logout();
-              }}
-            >
-              Sign out
-            </button>
-          </div>
+          <AccountControls
+            profile={profile}
+            editing={editing}
+            setEditing={setEditing}
+            name={name}
+            setName={setName}
+            saving={saving}
+            error={error}
+            setError={setError}
+            saveName={saveName}
+            logout={logout}
+          />
         )}
       </header>
       <main className="content">
-        {error && (
+        {error && !editing && (
           <p role="alert" className="notice error">
             {error}
           </p>
@@ -203,37 +189,12 @@ export function App() {
           (profile ? (
             <Chats profile={profile} />
           ) : (
-            <section className="signin entry" aria-labelledby="signin-title">
-              <h1 id="signin-title">Chats</h1>
-              <p>
-                Sign in to start a direct or group conversation and keep your
-                message history.
-              </p>
-              {logoutState === "pending" ? (
-                <p role="status">Signing out…</p>
-              ) : logoutState === "failed" ? (
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={() => void logout()}
-                >
-                  Retry sign out
-                </button>
-              ) : loading ? (
-                <p role="status">Checking your session…</p>
-              ) : (
-                <a className="primary" href="/auth/login">
-                  Continue with Google
-                </a>
-              )}
-              <button
-                type="button"
-                className="quiet"
-                onClick={() => setMode("rooms")}
-              >
-                Open a guest room
-              </button>
-            </section>
+            <SignInView
+              logoutState={logoutState}
+              loading={loading}
+              logout={logout}
+              openRooms={() => setMode("rooms")}
+            />
           ))}
         <div hidden={mode !== "rooms"}>
           <Rooms />

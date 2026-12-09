@@ -1,12 +1,12 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
-import { App } from "../../App";
+import { App } from "../../src/App";
 
 it("keeps guest rooms accessible from the signed-out chat screen", async () => {
   render(<App />);
   expect(
-    screen.getByRole("heading", { name: "Chats", level: 1 }),
+    screen.getByRole("heading", { name: "Chats that stay.", level: 1 }),
   ).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Guest rooms" }));
   expect(

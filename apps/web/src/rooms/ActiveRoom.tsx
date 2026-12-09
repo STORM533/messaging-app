@@ -1,160 +1,20 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { HostControls } from "./HostControls";
+import { Dialog } from "../ui/Dialog";
+import { problem } from "../api/client";
+import { useEffect, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
 import {
   adjectives,
   animals,
   uniqueNamesGenerator,
 } from "unique-names-generator";
-import { ApiError, problem, request } from "./api";
-import {
-  call,
-  Composer,
-  mergeMessages,
-  Timeline,
-  useRemoteTyping,
-  type Draft,
-  type Message,
-} from "./messaging";
+import { call, mergeMessages, type Draft } from "../messaging/messages";
+import { Composer } from "../messaging/Composer";
+import { Timeline } from "../messaging/Timeline";
+import { useRemoteTyping } from "../messaging/realtime";
+import type { State, Seat, RoomMessage } from "./RoomsScreen";
 
-interface State {
-  roomCode: string;
-  hostGuestId: string;
-  members: string[];
-  guestNumbers?: Record<string, number>;
-  expiresAt: number;
-  locked: boolean;
-}
-interface Seat extends State {
-  guestId: string;
-  guestToken: string;
-}
-interface RoomMessage extends Message {
-  guestId: string;
-  guestNumber?: number;
-}
-const closeText: Record<string, string> = {
-  ended: "The host ended this room.",
-  removed: "The host removed you from this room.",
-  empty: "You left the room.",
-  left: "You left the room.",
-  expired: "This room has expired or closed.",
-};
-
-export function Rooms() {
-  const [roomCode, setRoomCode] = useState(
-    () => new URLSearchParams(location.search).get("room")?.toUpperCase() ?? "",
-  );
-  const [room, setRoom] = useState<Seat>();
-  const [notice, setNotice] = useState("");
-  const [failed, setFailed] = useState(false);
-  const [pending, setPending] = useState(false);
-
-  async function enter(code?: string) {
-    if (pending) return;
-    setPending(true);
-    setNotice("");
-    try {
-      const seat = await request<Seat>(
-        code ? `/rooms/${encodeURIComponent(code)}/join` : "/rooms",
-        "POST",
-      );
-      setRoom(seat);
-    } catch (error) {
-      setFailed(true);
-      setNotice(
-        error instanceof ApiError && error.status === 404
-          ? "This room has expired or closed."
-          : problem(error),
-      );
-    } finally {
-      setPending(false);
-    }
-  }
-
-  if (room)
-    return (
-      <Room
-        seat={room}
-        leave={(reason) => {
-          setFailed(false);
-          setNotice(closeText[reason] ?? closeText.expired!);
-          setRoom(undefined);
-        }}
-      />
-    );
-
-  function join(event: FormEvent) {
-    event.preventDefault();
-    void enter(roomCode.trim());
-  }
-
-  return (
-    <section className="entry" aria-labelledby="rooms-title">
-      <div className="entry-intro">
-        <h1 id="rooms-title">Guest rooms</h1>
-        <p>
-          Start a temporary conversation or join with a room code. Up to five
-          people can join without an account.
-        </p>
-      </div>
-      <div className="entry-options">
-        <section className="entry-card">
-          <h2>Create a room</h2>
-          <p>
-            Share the room code with your guests. Room history is deleted when
-            the room closes.
-          </p>
-          <button
-            type="button"
-            className="primary"
-            disabled={pending}
-            onClick={() => {
-              void enter();
-            }}
-          >
-            Create room
-          </button>
-        </section>
-        <section className="entry-card">
-          <h2>Join a room</h2>
-          <form onSubmit={join} className="join-form">
-            <label htmlFor="room-code">Room code</label>
-            <input
-              id="room-code"
-              value={roomCode}
-              onChange={(event) =>
-                setRoomCode(event.target.value.toUpperCase())
-              }
-              autoComplete="off"
-              spellCheck={false}
-              maxLength={8}
-              pattern="[A-Z2-7]{8}"
-              required
-              placeholder="8-character code"
-            />
-            <button
-              type="submit"
-              className="primary"
-              disabled={pending || !/^[A-Z2-7]{8}$/.test(roomCode)}
-            >
-              Join room
-            </button>
-          </form>
-        </section>
-      </div>
-      {notice && (
-        <p
-          role={failed ? "alert" : "status"}
-          className={failed ? "notice error" : "notice"}
-        >
-          {notice}
-        </p>
-      )}
-    </section>
-  );
-}
-
-function Room({
+export function Room({
   seat,
   leave,
 }: {
@@ -173,6 +33,15 @@ function Room({
     undefined,
   );
   const [clock, setClock] = useState(Date.now);
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const [showRoster, setShowRoster] = useState(false);
+  const [timeNotice, setTimeNotice] = useState("");
+  const defaultLifetime = 30 * 60 * 1000;
+  const totalDuration =
+    defaultLifetime + Math.max(0, state.expiresAt - seat.expiresAt);
+  const previousRemaining = useRef(
+    Math.max(0, Math.ceil((seat.expiresAt - Date.now()) / 1000)),
+  );
   const { typing, showTyping } = useRemoteTyping();
   const connection = useRef<Socket>(null);
   const onClose = useRef(leave);
@@ -227,11 +96,13 @@ function Room({
     socket.on("disconnect", (reason) => {
       if (active) {
         if (reason === "io server disconnect") {
-          close("expired");
+          close("unavailable");
           return;
         }
         setReady(false);
-        setNotice("Reconnecting…");
+        setNotice(
+          "Reconnecting… your draft is safe. We’ll catch up when you’re back.",
+        );
       }
     });
     socket.on(
@@ -239,7 +110,7 @@ function Room({
       (error: Error & { data?: { retryAfter?: number } }) => {
         if (!active) return;
         if (error.message === "closed" || error.message === "unauthorized") {
-          close("expired");
+          close("unavailable");
           return;
         }
         setNotice(
@@ -284,7 +155,7 @@ function Room({
   }, [guestId, guestToken, roomCode, showTyping]);
 
   const remaining = Math.max(0, Math.ceil((state.expiresAt - clock) / 1000));
-  const expiry = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")}`;
+  const expiry = `${String(Math.floor(remaining / 60)).padStart(2, "0")}:${String(remaining % 60).padStart(2, "0")}`;
   const active = ready && remaining > 0;
   const legacyGuests = [
     ...new Set(
@@ -296,6 +167,15 @@ function Room({
       ].filter((id) => !state.guestNumbers?.[id]),
     ),
   ].sort();
+
+  useEffect(() => {
+    const previous = previousRemaining.current;
+    if (previous > 300 && remaining <= 300)
+      setTimeNotice("5 minutes remaining.");
+    else if (previous > 60 && remaining <= 60)
+      setTimeNotice("1 minute remaining.");
+    previousRemaining.current = remaining;
+  }, [remaining]);
 
   function label(id: string, number = state.guestNumbers?.[id]) {
     if (id === guestId) return "You";
@@ -361,72 +241,57 @@ function Room({
 
   return (
     <section className="workspace room-workspace" aria-label="Guest room">
-      <aside className="sidebar">
-        <h2>
-          Participants <span className="subtle">{state.members.length}/5</span>
-        </h2>
-        <ul className="participants">
-          {state.members.map((id) => (
-            <li key={id}>
-              <span>
+      {showRoster && (
+        <Dialog
+          labelledBy="room-roster-heading"
+          onClose={() => setShowRoster(false)}
+        >
+          <h2 id="room-roster-heading">Room participants</h2>
+          <ul className="participants">
+            {state.members.map((id) => (
+              <li key={id}>
                 {label(id)}
-                {id === guestId && host ? " · Host" : ""}
-              </span>
-              {host && id !== guestId && (
-                <button
-                  type="button"
-                  className="quiet"
-                  disabled={!active}
-                  aria-label={`Remove ${label(id)}`}
-                  onClick={() => {
-                    void operate("room:remove", { guestId: id });
-                  }}
-                >
-                  Remove
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-        {host && (
-          <div className="room-controls">
-            <button
-              type="button"
-              disabled={!active}
-              onClick={() => {
-                void operate("room:lock", { locked: !state.locked });
-              }}
-            >
-              {state.locked ? "Unlock room" : "Lock room"}
-            </button>
-            <button
-              type="button"
-              disabled={!active}
-              onClick={() => {
-                void operate("room:extend", { seconds: 300 });
-              }}
-            >
-              Extend by 5 minutes
-            </button>
+                {id === guestId && host && " · Host"}
+              </li>
+            ))}
+          </ul>
+          <button type="button" onClick={() => setShowRoster(false)}>
+            Close
+          </button>
+        </Dialog>
+      )}
+      {confirmEnd && (
+        <Dialog
+          labelledBy="end-room-heading"
+          onClose={() => setConfirmEnd(false)}
+        >
+          <h2 id="end-room-heading">End room?</h2>
+          <p>Everyone will leave and the room will close.</p>
+          <div className="button-row">
             <button
               type="button"
               className="danger"
-              disabled={!active}
               onClick={() => {
+                setConfirmEnd(false);
                 void operate("room:end");
               }}
             >
-              End room
+              Confirm end room
+            </button>
+            <button type="button" onClick={() => setConfirmEnd(false)}>
+              Cancel
             </button>
           </div>
-        )}
-      </aside>
+        </Dialog>
+      )}
       <div className="conversation">
         <header className="conversation-header">
           <div>
             <h1>Room {roomCode}</h1>
-            <p className="room-countdown">
-              <span>Time remaining </span>
+            <div className="room-countdown">
+              <button type="button" onClick={() => setShowRoster(true)}>
+                {state.members.length}/5 people
+              </button>
               <span
                 className="timer"
                 role="timer"
@@ -435,8 +300,8 @@ function Room({
               >
                 {expiry}
               </span>
-              {state.locked ? " · Locked" : ""}
-            </p>
+              <span>{state.locked ? "Locked" : "Unlocked"}</span>
+            </div>
           </div>
           <div className="button-row">
             <button
@@ -459,8 +324,29 @@ function Room({
             </button>
           </div>
         </header>
-        <p className="room-privacy subtle">
-          No account needed. Room history is deleted on closure.
+        <div className="timer-track" aria-hidden="true">
+          <div
+            className="timer-fill"
+            style={{
+              width: `${Math.min(100, Math.max(0, ((state.expiresAt - clock) / totalDuration) * 100))}%`,
+            }}
+          />
+        </div>
+        <HostControls
+          host={host}
+          active={active}
+          locked={state.locked}
+          guests={state.members
+            .filter((id) => id !== guestId)
+            .map((id) => ({ id, name: label(id) }))}
+          operate={operate}
+          confirmEnd={() => setConfirmEnd(true)}
+        />
+        {remaining <= 120 && (
+          <p className="notice">Less than 2 minutes remaining.</p>
+        )}
+        <p role="status" className="sr-only">
+          {timeNotice}
         </p>
         {inviteNotice && (
           <p role="status" className="notice">
@@ -479,7 +365,7 @@ function Room({
           </div>
         )}
         {notice && (
-          <p role="status" className="notice">
+          <p role="status" className="notice problem">
             {notice}
           </p>
         )}

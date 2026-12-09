@@ -1,4 +1,4 @@
-import { ApiError, request } from "./api";
+import { ApiError, request } from "../api/client";
 
 export interface Profile {
   id: string;

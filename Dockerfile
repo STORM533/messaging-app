@@ -15,6 +15,7 @@ COPY apps/api/tsconfig.json ./apps/api/
 COPY apps/api/src ./apps/api/src
 COPY apps/web/index.html apps/web/tsconfig.json apps/web/vite.config.ts ./apps/web/
 COPY apps/web/src ./apps/web/src
+COPY apps/web/public ./apps/web/public
 COPY packages/shared-types/tsconfig.json ./packages/shared-types/
 COPY packages/shared-types/src ./packages/shared-types/src
 RUN npm run build
