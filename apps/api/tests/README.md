@@ -1,8 +1,16 @@
 # API tests
 
-- `unit/` holds isolated module tests.
-- `integration/` holds HTTP and Socket.IO tests.
-- `helpers/` holds test clients, fixtures, and service setup.
+- `unit/` covers isolated modules.
+- `integration/` covers HTTP and Socket.IO backed by disposable datastores.
+- `helpers/` opens test datastores and loopback Socket.IO servers.
+- `e2e/` runs the built React client against a local API and Google fixture issuer.
 - `setup.ts` restores Vitest mocks after each test.
 
-Run `npm run test --workspace @messaging-app/api` or `npm run test:coverage --workspace @messaging-app/api`.
+Run API tests with `npm run test --workspace @messaging-app/api`. Set
+`TEST_AUTH_MONGODB_URI`, `TEST_CHAT_MONGODB_URI`, and `TEST_OIDC_REDIS_URL` to
+enable all integration cases. Use disposable services and a MongoDB replica
+set. The tests create and drop fixture databases.
+
+Run `npm run test:coverage --workspace @messaging-app/api` for the API
+coverage report. Follow the [browser test setup](../../../README.md#develop-and-verify)
+to run `npm run test:e2e`.

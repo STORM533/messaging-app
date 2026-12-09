@@ -1,15 +1,9 @@
-import { randomUUID } from "node:crypto";
-import { performance } from "node:perf_hooks";
-import express, {
-  type ErrorRequestHandler,
-  type RequestHandler,
-} from "express";
-import {
-  BackupControl,
-  BackupUnavailable,
-} from "./infrastructure/backup-control.js";
+import express, { type RequestHandler } from "express";
+import { BackupControl } from "./infrastructure/backup-control.js";
 import type { Metrics } from "./infrastructure/metrics.js";
 import type { RateLimits } from "./infrastructure/rate-limits.js";
+import { handleError } from "./middleware/error-handler.js";
+import { requestLogging, type RequestLog } from "./middleware/request-log.js";
 import {
   registerChatRoutes,
   type ChatAvailabilityListener,
@@ -19,16 +13,6 @@ import type { AppTokens } from "./modules/auth/tokens.js";
 import { registerRoomRoutes } from "./modules/rooms/http.js";
 import type { RoomStore } from "./modules/rooms/store.js";
 import { registerAuthRoutes, type AuthOptions } from "./modules/auth/http.js";
-
-interface RequestLog {
-  event: "http_request";
-  requestId: string;
-  userId?: string;
-  method: string;
-  route: string;
-  status: number;
-  durationMs: number;
-}
 
 interface AppOptions {
   auth?: AuthOptions;
@@ -42,31 +26,6 @@ interface AppOptions {
   isReady: () => Promise<boolean>;
   writeRequestLog: (record: RequestLog) => void;
 }
-
-const handleError: ErrorRequestHandler = (
-  error: unknown,
-  _request,
-  response,
-  next,
-) => {
-  if (response.headersSent) {
-    next(new Error("HTTP response failed"));
-    return;
-  }
-  if (error instanceof BackupUnavailable) {
-    response.status(503).json({ status: "unavailable" });
-    return;
-  }
-  const status =
-    typeof error === "object" && error !== null && "status" in error
-      ? error.status
-      : undefined;
-  if (status === 400 || status === 413 || status === 415) {
-    response.status(status).json({ status: "invalid_request" });
-    return;
-  }
-  response.status(500).json({ status: "error" });
-};
 
 export function createApp({
   auth,
@@ -83,33 +42,7 @@ export function createApp({
   const app = express();
   app.disable("x-powered-by");
 
-  app.use((request, response, next) => {
-    const requestId = randomUUID();
-    const started = performance.now();
-    response.setHeader("X-Request-Id", requestId);
-    response.once("finish", () => {
-      const path: unknown = request.route?.path;
-      const userId: unknown = response.locals.userId;
-      const route = typeof path === "string" ? path : "unmatched";
-      const durationMs = performance.now() - started;
-      metrics?.observeHttp(
-        request.method,
-        route,
-        response.statusCode,
-        durationMs / 1000,
-      );
-      writeRequestLog({
-        event: "http_request",
-        requestId,
-        ...(typeof userId === "string" && { userId }),
-        method: request.method,
-        route,
-        status: response.statusCode,
-        durationMs: Math.round(durationMs),
-      });
-    });
-    next();
-  });
+  app.use(requestLogging(writeRequestLog, metrics));
 
   const live: RequestHandler = (_request, response) => {
     response.status(200).json({ status: "ok" });

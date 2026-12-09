@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
-import mongoose, { type Connection } from "mongoose";
+import type { Connection } from "mongoose";
 import { createClient, type RedisClientType } from "redis";
 import request from "supertest";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
@@ -10,6 +10,7 @@ import {
   googleConfiguration,
   registerOidcRoutes,
 } from "../../src/modules/auth/oidc.js";
+import { connectTestMongo } from "../helpers/datastores.js";
 
 const origin = "http://localhost:8080";
 const callback = new URL("/auth/callback", origin);
@@ -307,12 +308,7 @@ it.runIf(Boolean(redisUrl && mongoUrl))(
   async () => {
     if (!mongoUrl || !redis)
       throw new Error("Expected disposable auth services");
-    const mongo = await mongoose
-      .createConnection(mongoUrl, {
-        dbName: "m1_auth_" + randomUUID().replaceAll("-", ""),
-        serverSelectionTimeoutMS: 3000,
-      })
-      .asPromise();
+    const mongo = await connectTestMongo(mongoUrl, "m1_auth_");
     try {
       const { client, login, authorize, logs } = fixture(mongo);
       async function signIn(name = "Fixture User") {

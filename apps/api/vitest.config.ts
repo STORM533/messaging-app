@@ -16,10 +16,8 @@ export default defineConfig({
           lines: 80,
           perFile: true,
         },
-        "src/modules/messages/{message-input,receipts}.ts": {
-          lines: 80,
-          perFile: true,
-        },
+        "src/modules/messages/message-input.ts": { lines: 80 },
+        "src/modules/conversations/receipts.ts": { lines: 80 },
         "src/modules/rooms/**/*.ts": { lines: 80, perFile: true },
         "src/infrastructure/rate-limits.ts": { lines: 80 },
       },
