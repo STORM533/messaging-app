@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { problem } from "../api/client";
 import { accountRequest } from "../account/session";
-import type { Chat } from "./ChatsScreen";
+import type { Chat } from "./models";
 
 export function NewChat({ created }: { created: (chat: Chat) => void }) {
   const [group, setGroup] = useState(false);

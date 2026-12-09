@@ -1,5 +1,5 @@
 import type { Socket } from "socket.io-client";
-import { describeFailure } from "../api";
+import { describeFailure } from "../api/client";
 
 export interface Message {
   id: string;
@@ -39,4 +39,3 @@ export function mergeMessages<Item extends Message>(
     (left, right) => left.sequence - right.sequence,
   );
 }
-

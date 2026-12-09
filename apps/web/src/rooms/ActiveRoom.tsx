@@ -1,3 +1,4 @@
+import { HostControls } from "./HostControls";
 import { Dialog } from "../ui/Dialog";
 import { problem } from "../api/client";
 import { useEffect, useRef, useState } from "react";
@@ -7,14 +8,10 @@ import {
   animals,
   uniqueNamesGenerator,
 } from "unique-names-generator";
-import {
-  call,
-  Composer,
-  mergeMessages,
-  Timeline,
-  useRemoteTyping,
-  type Draft,
-} from "../messaging";
+import { call, mergeMessages, type Draft } from "../messaging/messages";
+import { Composer } from "../messaging/Composer";
+import { Timeline } from "../messaging/Timeline";
+import { useRemoteTyping } from "../messaging/realtime";
 import type { State, Seat, RoomMessage } from "./RoomsScreen";
 
 export function Room({
@@ -100,7 +97,7 @@ export function Room({
     socket.on("disconnect", (reason) => {
       if (active) {
         if (reason === "io server disconnect") {
-          close("expired");
+          close("unavailable");
           return;
         }
         setReady(false);
@@ -114,7 +111,7 @@ export function Room({
       (error: Error & { data?: { retryAfter?: number } }) => {
         if (!active) return;
         if (error.message === "closed" || error.message === "unauthorized") {
-          close("expired");
+          close("unavailable");
           return;
         }
         setNotice(
@@ -272,44 +269,13 @@ export function Room({
             </li>
           ))}
         </ul>
-        {host && (
-          <div className="room-controls">
-            <button
-              type="button"
-              disabled={!active}
-              aria-pressed={state.locked}
-              onClick={() => {
-                void operate("room:lock", { locked: !state.locked });
-              }}
-            >
-              {state.locked ? "Unlock room" : "Lock room"}
-            </button>
-            <button
-              type="button"
-              disabled={!active}
-              onClick={() => {
-                void operate("room:extend", { seconds: 300 });
-              }}
-            >
-              Extend by 5 minutes
-            </button>
-            <button
-              type="button"
-              className="danger"
-              disabled={!active}
-              onClick={() => {
-                setConfirmEnd(true);
-              }}
-            >
-              End room
-            </button>
-          </div>
-        )}
-        {!host && <p className="subtle">Only the host can manage this room.</p>}
       </aside>
       {confirmEnd && (
-        <Dialog onClose={() => setConfirmEnd(false)}>
-          <h2>End room?</h2>
+        <Dialog
+          labelledBy="end-room-heading"
+          onClose={() => setConfirmEnd(false)}
+        >
+          <h2 id="end-room-heading">End room?</h2>
           <p>Everyone will leave and the room will close.</p>
           <div className="button-row">
             <button
@@ -334,7 +300,6 @@ export function Room({
             <h1>Room {roomCode}</h1>
             <p className="room-countdown">
               <span>{state.members.length}/5 · </span>
-              <span>Time remaining </span>
               <span
                 className="timer"
                 role="timer"
@@ -375,14 +340,18 @@ export function Room({
             }}
           />
         </div>
+        <HostControls
+          host={host}
+          active={active}
+          locked={state.locked}
+          operate={operate}
+          confirmEnd={() => setConfirmEnd(true)}
+        />
         {remaining <= 120 && (
           <p className="notice">Less than 2 minutes remaining.</p>
         )}
         <p role="status" className="sr-only">
           {timeNotice}
-        </p>
-        <p className="room-privacy subtle">
-          No account needed. Room history is deleted on closure.
         </p>
         {inviteNotice && (
           <p role="status" className="notice">

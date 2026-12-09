@@ -89,24 +89,30 @@ export function Composer({
       <label className="sr-only" htmlFor={inputId}>
         Message
       </label>
-      <textarea
-        id={inputId}
-        aria-describedby={infoId}
-        placeholder="Write a message…"
-        rows={2}
-        value={body}
-        onChange={(event) => change(event.target.value)}
-        disabled={disabled}
-        readOnly={sending}
-      />
+      <div className="composer-input-row">
+        <textarea
+          id={inputId}
+          aria-describedby={infoId}
+          placeholder="Write a message…"
+          rows={1}
+          value={body}
+          onChange={(event) => change(event.target.value)}
+          disabled={disabled}
+          readOnly={sending}
+        />
+        <button type="submit" className="primary" disabled={!canSend}>
+          {sending
+            ? "Sending…"
+            : failed.current?.body === body
+              ? "Retry"
+              : "Send"}
+        </button>
+      </div>
       <div className="composer-actions">
         <span id={infoId} className={bytes > 2000 ? "notice error" : "subtle"}>
           {bytes.toLocaleString()} / 2000 bytes
           {bytes > 2000 ? " — Message is too long." : ""}
         </span>
-        <button type="submit" className="primary" disabled={!canSend}>
-          {sending ? "Sending…" : failed.current ? "Retry" : "Send"}
-        </button>
       </div>
       {error && (
         <p role="alert" className="notice error">

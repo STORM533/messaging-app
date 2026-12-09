@@ -4,10 +4,12 @@ export function Dialog({
   children,
   onClose,
   className = "",
+  labelledBy,
 }: {
   children: ReactNode;
   onClose: () => void;
   className?: string;
+  labelledBy?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const close = useRef(onClose);
@@ -30,6 +32,7 @@ export function Dialog({
     <dialog
       ref={ref}
       className={className}
+      aria-labelledby={labelledBy}
       onCancel={(event) => {
         event.preventDefault();
         close.current();

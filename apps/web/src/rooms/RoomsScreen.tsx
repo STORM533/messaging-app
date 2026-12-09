@@ -50,7 +50,7 @@ export function Rooms() {
       setFailed(true);
       setNotice(
         error instanceof ApiError && error.status === 404
-          ? "This room has expired."
+          ? "This room isn’t available."
           : problem(error),
       );
     } finally {
@@ -64,7 +64,7 @@ export function Rooms() {
         seat={room}
         leave={(reason) => {
           setFailed(false);
-          setNotice(closeText[reason] ?? closeText.expired!);
+          setNotice(closeText[reason] ?? "This room isn’t available.");
           setRoom(undefined);
         }}
       />

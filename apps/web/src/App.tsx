@@ -1,4 +1,5 @@
-import { Dialog } from "./ui/Dialog";
+import { AccountControls } from "./account/AccountControls";
+import { SignInView } from "./account/SignInView";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { problem } from "./api/client";
 import { Chats } from "./chats/ChatsScreen";
@@ -151,70 +152,18 @@ export function App() {
           </select>
         </label>
         {profile && (
-          <div className="account">
-            <span className="account-name">
-              {profile.displayName ?? profile.email}
-            </span>
-            <button
-              type="button"
-              className="quiet"
-              onClick={() => {
-                setName(profile.displayName ?? "");
-                setError("");
-                setEditing(true);
-              }}
-            >
-              Account
-            </button>
-            {editing && (
-              <Dialog
-                onClose={() => {
-                  if (!saving) {
-                    setEditing(false);
-                    setError("");
-                  }
-                }}
-              >
-                <form onSubmit={(event) => void saveName(event)}>
-                  <h2>Change display name</h2>
-                  <p>Current name: {profile.displayName ?? profile.email}</p>
-                  <label>
-                    Display name
-                    <input
-                      value={name}
-                      onChange={(event) => setName(event.target.value)}
-                      maxLength={200}
-                      required
-                      autoFocus
-                    />
-                  </label>
-                  {error && (
-                    <p role="alert" className="notice error">
-                      {error}
-                    </p>
-                  )}
-                  <div className="button-row">
-                    <button type="submit" className="primary" disabled={saving}>
-                      Save name
-                    </button>
-                    <button
-                      type="button"
-                      disabled={saving}
-                      onClick={() => {
-                        setEditing(false);
-                        setError("");
-                      }}
-                    >
-                      Cancel
-                    </button>
-                    <button type="button" onClick={() => void logout()}>
-                      Sign out
-                    </button>
-                  </div>
-                </form>
-              </Dialog>
-            )}
-          </div>
+          <AccountControls
+            profile={profile}
+            editing={editing}
+            setEditing={setEditing}
+            name={name}
+            setName={setName}
+            saving={saving}
+            error={error}
+            setError={setError}
+            saveName={saveName}
+            logout={logout}
+          />
         )}
       </header>
       <main className="content">
@@ -227,38 +176,12 @@ export function App() {
           (profile ? (
             <Chats profile={profile} />
           ) : (
-            <section className="signin entry" aria-labelledby="signin-title">
-              <h1 id="signin-title">Chats</h1>
-              <h2>Chats that stay.</h2>
-              <p>
-                Sign in to start a direct or group conversation and keep your
-                message history.
-              </p>
-              {logoutState === "pending" ? (
-                <p role="status">Signing out…</p>
-              ) : logoutState === "failed" ? (
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={() => void logout()}
-                >
-                  Retry sign out
-                </button>
-              ) : loading ? (
-                <p role="status">Checking your session…</p>
-              ) : (
-                <a className="primary" href="/auth/login">
-                  Continue with Google
-                </a>
-              )}
-              <button
-                type="button"
-                className="quiet"
-                onClick={() => setMode("rooms")}
-              >
-                Try a guest room
-              </button>
-            </section>
+            <SignInView
+              logoutState={logoutState}
+              loading={loading}
+              logout={logout}
+              openRooms={() => setMode("rooms")}
+            />
           ))}
         <div hidden={mode !== "rooms"}>
           <Rooms />

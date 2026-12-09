@@ -27,20 +27,22 @@ export function Timeline<Item extends Message>({
           key={message.id}
           className={own(message) ? "message is-own" : "message"}
         >
-          <div className="message-meta">
+          <div className="message-bubble">
             <strong>{author(message)}</strong>
+            <p>{message.body}</p>
+            {action?.(message)}
+          </div>
+          <div className="message-meta">
             <time dateTime={message.createdAt}>
               {new Date(message.createdAt).toLocaleTimeString([], {
                 hour: "numeric",
                 minute: "2-digit",
               })}
             </time>
+            {status && own(message) && (
+              <span className="message-status">{status(message)}</span>
+            )}
           </div>
-          <p>{message.body}</p>
-          {action?.(message)}
-          {status && own(message) && (
-            <span className="message-status">{status(message)}</span>
-          )}
         </li>
       ))}
       <li ref={tail} aria-hidden="true" className="timeline-end" />
