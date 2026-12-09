@@ -46,10 +46,19 @@ jobs:
             docker exec mongo-ci mongosh --norc --quiet \
               'mongodb://127.0.0.1:27017/admin?directConnection=true' --eval "$1"
           }
+          # The image entrypoint chowns /data/db before execing mongod.
+          # Wait before mongosh starts writing its shell state in that directory.
+          mongo_started() {
+            docker exec mongo-ci grep -qx mongod /proc/1/comm
+          }
           for i in $(seq 1 30); do
-            if mongo 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)' >/dev/null 2>&1; then break; fi
+            if mongo_started >/dev/null 2>&1 &&
+              mongo 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)' >/dev/null 2>&1; then
+              break
+            fi
             sleep 1
           done
+          mongo_started
           mongo 'quit(db.adminCommand({replSetInitiate:{_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]}}).ok === 1 ? 0 : 1)'
           for i in $(seq 1 30); do
             if mongo 'quit(db.hello().isWritablePrimary ? 0 : 1)' >/dev/null 2>&1; then exit 0; fi
