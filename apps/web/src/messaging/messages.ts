@@ -2,6 +2,7 @@ import type { Socket } from "socket.io-client";
 import { describeFailure } from "../api/client";
 
 export interface Message {
+  revision?: number;
   id: string;
   createdAt: string;
   sequence: number;
@@ -34,7 +35,11 @@ export function mergeMessages<Item extends Message>(
   incoming: Item[],
 ) {
   const byId = new Map(previous.map((message) => [message.id, message]));
-  for (const message of incoming) byId.set(message.id, message);
+  for (const message of incoming) {
+    const current = byId.get(message.id);
+    if (!current || (message.revision ?? 0) >= (current.revision ?? 0))
+      byId.set(message.id, message);
+  }
   return [...byId.values()].sort(
     (left, right) => left.sequence - right.sequence,
   );

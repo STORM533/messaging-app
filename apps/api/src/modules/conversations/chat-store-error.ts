@@ -6,6 +6,8 @@ export class ChatStoreError extends Error {
       | "invalid_chat"
       | "invalid_cursor"
       | "message_id_conflict"
+      | "edit_expired"
+      | "revision_conflict"
       | "group_full"
       | "recipient_not_found"
       | "ambiguous_name",

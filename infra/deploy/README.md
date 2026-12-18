@@ -67,3 +67,12 @@ From outside the host, check the certificate and HTTP route with
 create a guest room and exchange a message over WSS. Readiness and real
 Socket.IO connectivity through Nginx are also checked during every
 release.
+
+## Revision compatibility
+
+Deploy the API slots before the browser image. Old records need no backfill.
+An older API can read the replacement body after rollback, but does not
+support revision events or the new unread filter. Reload clients after
+rollback. Do not reverse deletions or restore a database solely to roll back
+an image. Check the journal, cached release pair and latest backup before
+updating. Keep the local Compose logging overlay off the production host.

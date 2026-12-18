@@ -8,7 +8,11 @@ import {
   type RateLimits,
 } from "../../infrastructure/rate-limits.js";
 import type { AppTokens } from "../auth/tokens.js";
-import { objectId, sendMessageInput } from "../messages/message-input.js";
+import {
+  objectId,
+  messageBody,
+  sendMessageInput,
+} from "../messages/message-input.js";
 import { createPresence } from "../presence/presence.js";
 import { ChatStoreError, type ChatStore } from "./chat-store.js";
 import type { ReceiptState } from "./receipts.js";
@@ -18,6 +22,15 @@ const resumeInput = z.strictObject({
   chatId: objectId,
   after: objectId,
   limit: z.int().min(1).max(100).default(50),
+});
+
+const deletion = z.strictObject({
+  chatId: objectId,
+  messageId: objectId,
+  revision: z.int().nonnegative(),
+});
+const edit = deletion.extend({
+  body: messageBody.refine((value) => value.trim().length > 0),
 });
 
 const chatInput = z.strictObject({ chatId: objectId });
@@ -59,6 +72,8 @@ interface MessageAck {
 }
 
 interface ClientEvents {
+  "message:edit": PayloadListener<{ ok: true; message: Message }>;
+  "message:delete": PayloadListener<{ ok: true; message: Message }>;
   "message:send": PayloadListener<MessageAck & { ok: true }>;
   "message:resume": PayloadListener<Page & { ok: true }>;
   "message:delivered": PayloadListener<Receipt & { ok: true }>;
@@ -72,6 +87,7 @@ interface ServerEvents {
   "chat:availability": (event: { chatId: string }) => void;
   "message:ack": (ack: MessageAck) => void;
   "message:new": (message: Message) => void;
+  "message:updated": (message: Message) => void;
   "receipt:update": (receipt: Receipt) => void;
   "presence:update": (presence: PresenceState & { chatId: string }) => void;
   "typing:update": (typing: {
@@ -355,6 +371,40 @@ export function attachChatSocket(
         }
       }),
     );
+
+    function revise(
+      schema: typeof edit | typeof deletion,
+    ): PayloadListener<{ ok: true; message: Message }> {
+      return async (payload, reply) => {
+        const input = schema.safeParse(payload);
+        if (!input.success) {
+          report(reply, { ok: false, code: "invalid_request" });
+          return;
+        }
+        let result: Awaited<ReturnType<ChatStore["revise"]>>;
+        try {
+          result = await chats.revise(userId, input.data);
+        } catch (error) {
+          report(reply, failure(error));
+          return;
+        }
+        const { message, changed } = result;
+        if (typeof reply === "function") reply({ ok: true, message });
+        if (!changed) return;
+        try {
+          const members = await chats.memberIds(userId, message.chatId);
+          if (members.length)
+            namespace
+              .to(members.map(deliveryRoom))
+              .emit("message:updated", message);
+        } catch {
+          socket.emit("error", { ok: false, code: "delivery_unavailable" });
+        }
+      };
+    }
+
+    socket.on("message:edit", track(revise(edit)));
+    socket.on("message:delete", track(revise(deletion)));
 
     async function advanceReceipt(
       chatId: string,

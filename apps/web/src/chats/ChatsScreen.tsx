@@ -85,6 +85,9 @@ export function Chats({ profile }: { profile: Profile }) {
     connection.on("message:new", (message: ChatMessage) => {
       if (message.chatId !== selectedChat.current) refresh();
     });
+    connection.on("message:updated", (message: ChatMessage) => {
+      if (message.deletedAt) refresh();
+    });
     connection.on("chat:availability", refresh);
     connection.on("disconnect", (reason) => {
       if (reason === "io server disconnect") connection.connect();

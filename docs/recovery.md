@@ -98,3 +98,18 @@ On December 7, 2026, a local WSL2 rehearsal at application revision
 the API kill to client catch-up, 1.55 seconds from Redis start to a
 successful message and replay, and 0.77 seconds from MongoDB unpause to
 successful delivery. These are single-run local observations.
+
+## Verify message revisions during recovery
+
+Before restoring a backup, compare its timestamp with the affected period.
+A restore can reintroduce text changed or deleted after that snapshot.
+Review that consequence before a cutover. In an isolated restore, check a
+known edit and deletion, their original IDs and sequence positions, and
+receipt and report references. Older records without revision fields start
+at zero. Never delete the placeholder to repair a sequence gap.
+
+Run `npm run build` followed by `node infra/recovery/rehearse.mjs` on
+a disposable Linux Docker host. The rehearsal compares observed IDs with
+MongoDB, checks guest room closure on Redis restart and fails if any measured
+recovery interval reaches 30 seconds. Foundation CI also runs the separate
+[collector outage check](monitoring.md#private-request-logs-on-local-linux-docker).

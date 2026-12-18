@@ -286,6 +286,15 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
           .timeout(1500)
           .emitWithAck("room:lock", { roomCode, locked: true }),
       ).resolves.toMatchObject({ ok: false, code: "forbidden" });
+      for (const [action, payload] of [
+        ["room:remove", { roomCode, guestId: host.guestId }],
+        ["room:extend", { roomCode, seconds: 10 }],
+        ["room:end", { roomCode }],
+      ] as const) {
+        await expect(
+          guestSocket.timeout(1500).emitWithAck(action, payload),
+        ).resolves.toMatchObject({ ok: false, code: "forbidden" });
+      }
       await expect(
         hostSocket.timeout(1500).emitWithAck("message:send", {
           roomCode,

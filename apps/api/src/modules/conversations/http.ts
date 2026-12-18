@@ -54,6 +54,8 @@ const statusForError = {
   invalid_cursor: 400,
   message_id_conflict: 409,
   group_full: 409,
+  edit_expired: 403,
+  revision_conflict: 409,
   recipient_not_found: 404,
   ambiguous_name: 409,
 } as const;
@@ -114,6 +116,14 @@ export function registerChatRoutes(
     };
   }
 
+  function notifyMembers(chatId: string, members: string[]) {
+    try {
+      onChatAvailability?.(chatId, members);
+    } catch {
+      // The write is durable. Reconnect also refreshes membership.
+    }
+  }
+
   app.post(
     "/chats",
     withUser(async (userId, request, response) => {
@@ -138,6 +148,7 @@ export function registerChatRoutes(
                 ? data.participantIds
                 : data.participantNames.map((displayName) => ({ displayName })),
             );
+      if (chat.type === "group") notifyMembers(chat.id, chat.members);
       response.json(chat);
     }),
   );
@@ -199,13 +210,13 @@ export function registerChatRoutes(
         response.status(400).json({ status: "invalid_request" });
         return;
       }
-      response.json(
-        await chats.addMember(
-          userId,
-          chatId.data,
-          "userId" in member.data ? member.data.userId : member.data,
-        ),
+      const updated = await chats.addMember(
+        userId,
+        chatId.data,
+        "userId" in member.data ? member.data.userId : member.data,
       );
+      notifyMembers(updated.id, updated.members);
+      response.json(updated);
     }),
   );
 
@@ -218,7 +229,13 @@ export function registerChatRoutes(
         response.status(400).json({ status: "invalid_request" });
         return;
       }
-      response.json(await chats.removeMember(userId, chatId.data, member.data));
+      const { chat, removed } = await chats.removeMember(
+        userId,
+        chatId.data,
+        member.data,
+      );
+      if (removed) notifyMembers(chat.id, [...chat.members, member.data]);
+      response.json(chat);
     }),
   );
 

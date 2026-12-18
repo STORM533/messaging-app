@@ -109,3 +109,14 @@ To run the integration suites, point `TEST_AUTH_MONGODB_URI` and
 `TEST_OIDC_REDIS_URL` at disposable local services. Set
 `TEST_CHAT_MONGODB_URI` to a disposable MongoDB replica set, then run
 `npm test`. The Google issuer is simulated during automated tests.
+
+## Message changes and local logs
+
+Account chat edits use the existing 2,000-byte UTF-8 limit and a fixed
+15-minute server window. They require no new credentials, indexes or
+migration. The MongoDB replica set, socket quotas and scheduled backup
+write guard apply to edits and deletions.
+
+Only the optional [logging overlay](monitoring.md#private-request-logs-on-local-linux-docker)
+uses `MESSAGING_SYSLOG_PORT` (UDP 15140 on loopback by default). The base
+stack, production and the existing OpsPilot overlay do not enable it.

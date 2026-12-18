@@ -15,6 +15,8 @@ export interface Chat {
 export interface ChatMessage extends Message {
   chatId: string;
   senderId: string;
+  editedAt?: string;
+  deletedAt?: string;
 }
 export interface Receipt {
   chatId: string;

@@ -46,6 +46,19 @@ test("signs in through the OIDC callback and delivers a persistent chat message"
   const peer = await browser.newContext({ baseURL });
   try {
     const bob = await peer.newPage();
+    // Chromium can keep an established WebSocket open in offline mode.
+    // Explicitly close it after disabling the peer's network.
+    await bob.addInitScript(() => {
+      const NativeSocket = window.WebSocket;
+      window.WebSocket = class extends NativeSocket {
+        constructor(url: string | URL, protocols?: string | string[]) {
+          super(url, protocols);
+          window.addEventListener("test-drop-transport", () => this.close(), {
+            once: true,
+          });
+        }
+      };
+    });
     await signIn(bob, "bob", baseURL);
     await expect(bob.getByText("No conversations yet.")).toBeVisible();
     const recipient = "Bob Messaging Fixture";
@@ -130,6 +143,50 @@ test("signs in through the OIDC callback and delivers a persistent chat message"
     const afterUnblock = "A new message after unblocking";
     await send(page, afterUnblock);
     await expect(timeline.getByText(afterUnblock)).toBeVisible();
+
+    const authored = page
+      .getByRole("log")
+      .getByRole("listitem")
+      .filter({ hasText: afterUnblock });
+    const edit = authored.getByRole("button", { name: "Edit", exact: true });
+    await edit.click();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(timeline.getByText(afterUnblock)).toBeVisible();
+    await edit.click();
+    const changed = "Corrected by Alice";
+    await page
+      .getByRole("textbox", { name: "Message text", exact: true })
+      .fill(changed);
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(timeline.getByText(changed)).toBeVisible();
+    await expect(timeline.getByText("Edited", { exact: true })).toBeVisible();
+    await expect(
+      timeline.getByRole("button", { name: "Edit", exact: true }),
+    ).toHaveCount(0);
+
+    // Close the peer's transport and revise an older message behind its cursor.
+    await peer.setOffline(true);
+    await bob.evaluate(() =>
+      window.dispatchEvent(new Event("test-drop-transport")),
+    );
+    await expect(
+      bob.getByRole("textbox", { name: "Message", exact: true }),
+    ).not.toBeEditable();
+    const original = page
+      .getByRole("log")
+      .getByRole("listitem")
+      .filter({ hasText: message });
+    await original.getByRole("button", { name: "Delete", exact: true }).click();
+    await page.getByRole("button", { name: "Confirm delete" }).click();
+    await expect(
+      page.getByText("Message deleted", { exact: true }),
+    ).toBeVisible();
+    await peer.setOffline(false);
+    await expect(
+      timeline.getByText("Message deleted", { exact: true }),
+    ).toBeVisible({ timeout: 15000 });
+    await expect(timeline.getByText(message)).toHaveCount(0);
+    await expect(timeline.getByText(changed)).toHaveCount(1);
 
     let finishLogout!: () => void;
     const pendingLogout = new Promise<void>((resolve) => {
