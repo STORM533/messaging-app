@@ -289,6 +289,8 @@ try {
   );
   assert.equal(new Set(observed).size, observed.length);
   assert.deepEqual(observed, persistedIds);
+  for (const elapsed of [appRecoveryMs, redisRecoveryMs, mongoRecoveryMs])
+    assert.ok(elapsed < 30_000, "Recovery exceeded the 30 second target");
   console.log(
     JSON.stringify({
       replicas: 3,
