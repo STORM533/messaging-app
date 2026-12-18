@@ -57,7 +57,7 @@ export function createChatMessages({
   ) {
     const chat = await chats
       .findOne({ _id: chatId, members: userId })
-      .select("members")
+      .select("members blockedBy mutationCount")
       .lean()
       .exec();
     if (!chat) throw new ChatStoreError("not_found");
@@ -89,7 +89,11 @@ export function createChatMessages({
       .exec();
     return {
       messages: result.slice(0, options.limit).map(messageSummary),
-      receipts: await receipts.snapshot(chatId, chat.members),
+      mutationCount: chat.mutationCount ?? 0,
+      blocked: !!chat.blockedBy?.length,
+      receipts: chat.blockedBy?.length
+        ? []
+        : await receipts.snapshot(chatId, chat.members),
       nextCursor:
         result.length > options.limit
           ? result[options.limit - 1]?._id.toHexString()
@@ -107,9 +111,14 @@ export function createChatMessages({
     return retryDuplicate(() =>
       connection.transaction(async (session) => {
         const chat = await chats
-          .exists({ _id: chatId, members: userId })
-          .session(session);
+          .findOne({ _id: chatId, members: userId })
+          .select("blockedBy")
+          .session(session)
+          .lean()
+          .exec();
         if (!chat) throw new ChatStoreError("not_found");
+        if (chat.blockedBy?.length)
+          throw new ChatStoreError("chat_unavailable");
         const message = await messages
           .findOne({ _id: messageId, chatId })
           .select("sequence")

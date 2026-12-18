@@ -76,3 +76,13 @@ support revision events or the new unread filter. Reload clients after
 rollback. Do not reverse deletions or restore a database solely to roll back
 an image. Check the journal, cached release pair and latest backup before
 updating. Keep the local Compose logging overlay off the production host.
+
+## Session and privacy verification
+
+Run the integration and browser suites on the release SHA with disposable
+accounts before rollout. Check both API and frontend digests. Older open
+tabs need a page reload to pick up client-side protections. Verify guest
+messaging and expiry separately from authenticated flows. Use only designated
+accounts for any production login test. Record the limitation if none are
+available. The history and presence fields are additive. Rollback needs no
+database conversion and restores the previous client and privacy behavior.

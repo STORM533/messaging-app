@@ -8,7 +8,12 @@ import {
   animals,
   uniqueNamesGenerator,
 } from "unique-names-generator";
-import { call, mergeMessages, type Draft } from "../messaging/messages";
+import {
+  call,
+  SocketFailure,
+  mergeMessages,
+  type Draft,
+} from "../messaging/messages";
 import { Composer } from "../messaging/Composer";
 import { Timeline } from "../messaging/Timeline";
 import { useRemoteTyping } from "../messaging/realtime";
@@ -23,6 +28,7 @@ export function Room({
 }) {
   const [state, setState] = useState<State>(seat);
   const [messages, setMessages] = useState<RoomMessage[]>([]);
+  const [retryJoin, setRetryJoin] = useState<(() => void) | null>(null);
   const [ready, setReady] = useState(false);
   const [notice, setNotice] = useState("Connecting…");
   const [actionError, setActionError] = useState("");
@@ -58,9 +64,21 @@ export function Room({
   );
 
   useEffect(() => {
-    const timer = setInterval(() => setClock(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+    const tick = () => setClock(Date.now());
+    const timer = setInterval(tick, 1000);
+    const deadline = setTimeout(
+      tick,
+      Math.max(0, state.expiresAt - Date.now()),
+    );
+    document.addEventListener("visibilitychange", tick);
+    window.addEventListener("pageshow", tick);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(deadline);
+      document.removeEventListener("visibilitychange", tick);
+      window.removeEventListener("pageshow", tick);
+    };
+  }, [state.expiresAt]);
 
   useEffect(() => {
     let active = true;
@@ -75,25 +93,52 @@ export function Room({
       active = false;
       onClose.current(reason);
     };
-    socket.on("connect", () => {
+    let attempt = 0;
+    function join(failures = 0) {
+      if (!active || !socket.connected) return;
+      clearTimeout(retry);
+      setRetryJoin(null);
+      const version = ++attempt;
       void call<{ state: State; messages: RoomMessage[] }>(
         socket,
         "room:join",
         { roomCode },
       ).then(
         (history) => {
-          if (!active) return;
+          if (!active || version !== attempt) return;
           setState(history.state);
           setMessages((current) => mergeMessages(current, history.messages));
           setReady(true);
           setNotice("");
         },
-        () => {
-          if (active) setNotice("Room history is unavailable. Reconnecting…");
+        (error: unknown) => {
+          if (!active || version !== attempt) return;
+          if (
+            error instanceof SocketFailure &&
+            ["closed", "unauthorized", "forbidden"].includes(error.code)
+          ) {
+            close("unavailable");
+            return;
+          }
+          if (failures >= 3) {
+            setNotice("Room history is unavailable.");
+            setRetryJoin(() => () => join());
+            return;
+          }
+          const delay = Math.max(
+            2 ** failures,
+            error instanceof SocketFailure ? (error.retryAfter ?? 0) : 0,
+          );
+          setNotice("Room history is unavailable. Retrying…");
+          retry = setTimeout(() => join(failures + 1), delay * 1000);
         },
       );
-    });
+    }
+    socket.on("connect", () => join());
     socket.on("disconnect", (reason) => {
+      attempt++;
+      clearTimeout(retry);
+      setRetryJoin(null);
       if (active) {
         if (reason === "io server disconnect") {
           close("unavailable");
@@ -157,6 +202,19 @@ export function Room({
   const remaining = Math.max(0, Math.ceil((state.expiresAt - clock) / 1000));
   const expiry = `${String(Math.floor(remaining / 60)).padStart(2, "0")}:${String(remaining % 60).padStart(2, "0")}`;
   const active = ready && remaining > 0;
+  useEffect(() => {
+    if (remaining > 0) return;
+    setMessages([]);
+    setReady(false);
+    // A disconnected guest can miss an extension. Allow a fresh join during
+    // the seat grace period, but never display the expired snapshot or draft.
+    if (connection.current?.connected) {
+      onClose.current("expired");
+      return;
+    }
+    const timer = setTimeout(() => onClose.current("expired"), 30_000);
+    return () => clearTimeout(timer);
+  }, [remaining]);
   const legacyGuests = [
     ...new Set(
       [
@@ -176,6 +234,16 @@ export function Room({
       setTimeNotice("1 minute remaining.");
     previousRemaining.current = remaining;
   }, [remaining]);
+
+  if (remaining === 0)
+    return (
+      <section className="entry">
+        <p role="status">This room has expired.</p>
+        <button type="button" onClick={() => onClose.current("expired")}>
+          Leave room
+        </button>
+      </section>
+    );
 
   function label(id: string, number = state.guestNumbers?.[id]) {
     if (id === guestId) return "You";
@@ -367,6 +435,11 @@ export function Room({
         {notice && (
           <p role="status" className="notice problem">
             {notice}
+            {retryJoin && (
+              <button type="button" className="quiet" onClick={retryJoin}>
+                Retry join
+              </button>
+            )}
           </p>
         )}
         {actionError && (

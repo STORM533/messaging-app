@@ -1,6 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 
-async function signIn(page: Page, account: "alice" | "bob", origin: string) {
+async function signIn(
+  page: Page,
+  account: "alice" | "bob",
+  origin: string,
+  replacementName?: string,
+) {
   await page.route(origin + "/auth/login", async (route) => {
     const login = await route.fetch({ maxRedirects: 0 });
     expect(login.status()).toBe(302);
@@ -16,19 +21,25 @@ async function signIn(page: Page, account: "alice" | "bob", origin: string) {
       headers: { ...headers, location: fixture.href },
     });
   });
-  await page.goto("/");
+  if (!replacementName) await page.goto("/");
   const [callback] = await Promise.all([
     page.waitForResponse(
       (response) => new URL(response.url()).pathname === "/auth/callback",
       { timeout: 10_000 },
     ),
-    page.getByRole("link", { name: "Continue with Google" }).click(),
+    replacementName
+      ? page.goto("/auth/login")
+      : page.getByRole("link", { name: "Continue with Google" }).click(),
   ]);
   expect(callback.status()).toBe(303);
   await expect(
-    page.getByText(account === "alice" ? "Alice Fixture" : "Bob Fixture", {
-      exact: true,
-    }),
+    page.getByText(
+      replacementName ??
+        (account === "alice" ? "Alice Fixture" : "Bob Fixture"),
+      {
+        exact: true,
+      },
+    ),
   ).toBeVisible();
 }
 
@@ -137,6 +148,7 @@ test("signs in through the OIDC callback and delivers a persistent chat message"
       page.getByRole("textbox", { name: "Message" }),
     ).not.toBeEditable();
     await expect(timeline.getByText(message)).toBeVisible();
+    await expect(bob.getByText("Presence hidden")).toHaveCount(2);
     await bob.getByRole("button", { name: "Unblock" }).click();
     await bob.getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "Message" })).toBeEditable();
@@ -216,6 +228,18 @@ test("signs in through the OIDC callback and delivers a persistent chat message"
     await expect(
       bob.getByRole("link", { name: "Continue with Google" }),
     ).toBeVisible();
+    // Login in a second tab replaces the shared cookie. The first tab must
+    // dispose its old account and composer before any further action.
+    const secondTab = await page.context().newPage();
+    await signIn(secondTab, "bob", baseURL, recipient);
+    await expect(
+      page.getByRole("link", { name: "Continue with Google" }),
+    ).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+    await expect(page.getByText("Alice Fixture", { exact: true })).toHaveCount(
+      0,
+    );
+    await secondTab.close();
   } finally {
     await peer.close();
   }

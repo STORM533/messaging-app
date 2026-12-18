@@ -62,3 +62,27 @@ Local log collection uses a fixed field allowlist, route templates and
 opaque request IDs. Treat the optional verified account ID as sensitive.
 Keep Grafana on loopback. Use the private logging overlay only with trusted
 local workloads. UDP delivery is best effort and is unsuitable for an audit trail.
+
+## Account changes and direct blocks
+
+The browser binds each active view to a subject and session family. A
+different identity on refresh ends that view before a pending request can
+use the new token. Responses from an invalidated session are discarded.
+A verified profile announces its family to other same-origin tabs. A tab
+with a different active family closes its chats and sockets. Token parsing
+in the browser checks consistency only. Server verification remains mandatory.
+
+Sign-out drops local access and notifies other tabs before waiting for the
+server. During a network failure a pending family identifier prevents
+automatic login after reload when local storage is available. It cannot
+authenticate a request. Retry sign-out to finish server revocation. Previously
+issued access tokens retain their existing expiry of up to 15 minutes.
+When storage is disabled the local guard lasts for the current page only.
+
+While a direct block exists, both parties lose access to presence, typing
+and receipt updates in that chat. The API rejects presence and receipt
+requests with `chat_unavailable`, omits receipt snapshots from history
+and resume, and filters activity broadcasts. Stored receipts remain intact.
+Unblocking restores them once both blocks are gone. History, reporting,
+author deletion and participation in shared groups remain available.
+A block does not remove information already seen or saved by another device.

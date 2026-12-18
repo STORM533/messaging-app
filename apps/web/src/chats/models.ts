@@ -26,6 +26,8 @@ export interface Receipt {
   updatedAt: string;
 }
 export interface History {
+  mutationCount: number;
+  blocked: boolean;
   messages: ChatMessage[];
   nextCursor: string | null;
   receipts: Receipt[];

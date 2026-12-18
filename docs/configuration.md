@@ -120,3 +120,11 @@ write guard apply to edits and deletions.
 Only the optional [logging overlay](monitoring.md#private-request-logs-on-local-linux-docker)
 uses `MESSAGING_SYSLOG_PORT` (UDP 15140 on loopback by default). The base
 stack, production and the existing OpsPilot overlay do not enable it.
+
+## Browser session storage
+
+Web Locks serialize token rotation. BroadcastChannel coordinates account
+changes and sign-out. The local storage entry `murmur-logout-pending`
+contains only a family identifier while revocation is outstanding. Keep
+the refresh cookie HttpOnly. No additional server variables or database
+migration are required for the session and chat recovery changes.

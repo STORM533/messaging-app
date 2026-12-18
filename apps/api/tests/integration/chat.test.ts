@@ -386,7 +386,34 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
         clientMsgId: "after-block",
         body: "blocked message",
       };
+      for (const id of [first, second]) {
+        const available = (await chats.memberships(id)).map(
+          (chat) => chat.chatId,
+        );
+        expect(available).not.toContain(chatId);
+        expect(available).toContain(groupId);
+        const page = await chats.history(id, chatId, { limit: 10 });
+        expect(page.blocked).toBe(true);
+        expect(page.receipts).toEqual([]);
+      }
       for (const socket of [sender, resumed]) {
+        for (const [event, payload] of [
+          ["presence:get", { chatId }],
+          ["message:read", { chatId, lastReadId: secondAck.serverId }],
+          [
+            "message:delivered",
+            { chatId, lastDeliveredId: secondAck.serverId },
+          ],
+        ] as const) {
+          await expect(
+            socket.timeout(2000).emitWithAck(event, payload),
+          ).resolves.toEqual({ ok: false, code: "chat_unavailable" });
+        }
+        await expect(
+          socket
+            .timeout(2000)
+            .emitWithAck("message:resume", { chatId, after: delivered.id }),
+        ).resolves.toMatchObject({ ok: true, blocked: true, receipts: [] });
         await expect(
           socket.timeout(2000).emitWithAck("message:send", blockedMessage),
         ).resolves.toEqual({
@@ -475,7 +502,7 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
       });
       expect(
         (await chats.history(second, chatId, { limit: 10 })).receipts,
-      ).toMatchObject([{ userId: second, lastReadId: secondAck.serverId }]);
+      ).toEqual([]);
       expect(await reports.findOne({ _id: storedReport!._id })).toEqual(
         storedReport,
       );
@@ -556,6 +583,17 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
           blocked: false,
           blockedByMe: false,
         });
+      const restored = await chats.history(second, chatId, { limit: 10 });
+      expect(restored.receipts).toMatchObject([
+        { userId: second, lastReadId: secondAck.serverId },
+      ]);
+      expect(restored.mutationCount).toBeGreaterThanOrEqual(2);
+      await expect(
+        sender.timeout(2000).emitWithAck("presence:get", { chatId }),
+      ).resolves.toMatchObject({
+        ok: true,
+        mutationCount: restored.mutationCount,
+      });
       const barrier = new Promise<unknown>((resolve) =>
         resumed.once("message:new", resolve),
       );

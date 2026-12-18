@@ -28,6 +28,7 @@ export function createChatStore(
     list: membership.list,
     isMember: membership.isMember,
     memberIds: membership.memberIds,
+    activity: membership.activity,
     memberships: membership.memberships,
     history: messages.history,
     recordReceipt: backup.guard(messages.recordReceipt),

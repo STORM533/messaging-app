@@ -113,3 +113,21 @@ a disposable Linux Docker host. The rehearsal compares observed IDs with
 MongoDB, checks guest room closure on Redis restart and fails if any measured
 recovery interval reaches 30 seconds. Foundation CI also runs the separate
 [collector outage check](monitoring.md#private-request-logs-on-local-linux-docker).
+
+## Browser recovery checks
+
+1. Interrupt a guest join acknowledgement on a test socket. Expect retries
+   after 1, 2 and 4 seconds unless the server asks for a longer delay. A
+   manual retry remains available. Disconnect before the room deadline and
+   confirm the local transcript and draft disappear on expiry or tab resume.
+2. Drop a message update without dropping the connection. A visible chat
+   checks for a higher mutation count on focus and every ten seconds. The
+   count comes from presence responses or a one-message history read during
+   a block. Refresh displayed pages from newest to oldest, then resume new
+   sequences. An unchanged count avoids a full history scan. This check
+   depends on service availability and browser timer scheduling.
+3. Simulate a failed read or delivery acknowledgement. Expect at most four
+   retries for transient errors, targeting the latest cursor. A new target
+   supersedes the previous retry. A temporary session refresh failure uses
+   exponential reconnect delays up to 30 seconds with server retry delays
+   taking precedence. Confirmed loss of the session requires sign-in.

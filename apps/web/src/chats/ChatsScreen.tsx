@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
-import { problem } from "../api/client";
+import { ApiError, problem } from "../api/client";
 import { accessToken, accountRequest, type Profile } from "../account/session";
 import { ConversationList } from "./ConversationList";
 import { Conversation } from "./Conversation";
@@ -67,18 +67,39 @@ export function Chats({ profile }: { profile: Profile }) {
 
   useEffect(() => {
     let pendingRetry: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    let failures = 0;
+    let refreshFailed = false;
     const connection = io("/chat", {
       transports: ["websocket"],
       autoConnect: false,
       auth: (callback: (data: { token: string }) => void) => {
+        refreshFailed = false;
         void accessToken().then(
-          (token) => callback({ token: token ?? "" }),
-          () => callback({ token: "" }),
+          (token) => {
+            if (!stopped) callback({ token: token ?? "" });
+          },
+          (error: unknown) => {
+            if (stopped) return;
+            refreshFailed = true;
+            // No empty handshake on network failure. Restart the namespace
+            // explicitly since Socket.IO is waiting for its auth callback.
+            connection.disconnect();
+            retry(error instanceof ApiError ? error.retryAfter : undefined);
+          },
         );
       },
     });
 
+    function retry(retryAfter?: number) {
+      clearTimeout(pendingRetry);
+      const delay = Math.max(retryAfter ?? 0, Math.min(30, 2 ** failures++));
+      pendingRetry = setTimeout(() => {
+        if (!stopped) connection.connect();
+      }, delay * 1000);
+    }
     connection.on("connect", () => {
+      failures = 0;
       clearTimeout(pendingRetry);
       refresh();
     });
@@ -93,17 +114,20 @@ export function Chats({ profile }: { profile: Profile }) {
       if (reason === "io server disconnect") connection.connect();
     });
     connection.on("connect_error", (failure: ConnectionFailure) => {
-      if (connection.active || failure.message === "unauthorized") return;
-      clearTimeout(pendingRetry);
-      pendingRetry = setTimeout(
-        () => connection.connect(),
-        (failure.data?.retryAfter ?? 1) * 1000,
-      );
+      if (
+        stopped ||
+        refreshFailed ||
+        connection.active ||
+        failure.message === "unauthorized"
+      )
+        return;
+      retry(failure.data?.retryAfter);
     });
     setGateway(connection);
     refresh();
     connection.connect();
     return () => {
+      stopped = true;
       refreshVersion.current++;
       clearTimeout(timer.current);
       timer.current = undefined;

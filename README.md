@@ -41,7 +41,9 @@ and keep its MongoDB volume. To enable local sign-in, follow the
 
 Use **Chats** to sign in and open a conversation using the recipient’s
 exact display name, or enter one display name per line for a group. Open
-**Account** to edit your display name or sign out. If
+**Account** to edit your display name or sign out. Signing in again in
+another tab closes the previous account view. If sign-out fails, choose
+**Retry sign out** when online to finish revoking the session. If
 a name matches multiple accounts, ask the recipient for a more specific
 name. Use **Guest rooms** to create a temporary room or join with an
 eight-character code. Configure
@@ -99,18 +101,22 @@ Use revision zero when absent. A success acknowledgement returns `ok` and
 `message`. The server emits `message:updated` with the committed message
 to current members. Merge by ID and highest revision. A stale write returns
 `revision_conflict` and an expired edit returns `edit_expired`. Refresh
-history before retrying a conflicting edit. Deletion is final.
+history before retrying a conflicting edit. Murmur preserves your correction
+and asks you to review the latest text before resubmitting. Deletion is final.
 
 Changes preserve message order, creation time, read positions and report
 references. Deleted messages no longer contribute to unread totals. Resume
 only returns later sequences, so reconnecting clients also refresh the
 history pages already displayed. A browser that was offline may show older
-text until it synchronizes.
+text until it synchronizes. An open chat also checks for missed revisions
+every ten seconds and on window focus. The client uses the history
+`mutationCount` to detect changes outside the new-message cursor.
 
 ### Block and report
 
 Open **People** in a direct chat to block or unblock the other account.
-New direct messages pause for both accounts while either block is active.
+While either block is active, neither participant can send, edit, see
+presence or typing, or exchange delivery and read receipts in that chat.
 The chat’s history stays readable, and shared groups keep their normal
 membership rules. Each account can only remove its own block.
 
@@ -129,6 +135,10 @@ by code. Both accept an empty request body and return a room-bound
 `guestToken`. Send that token as a bearer credential when reclaiming a
 seat. Connect to the `/room` Socket.IO namespace with the token in
 handshake auth and call `room:join` with `roomCode` to load recent history.
+If history times out on a connected socket, Murmur retries three times,
+then offers **Retry join**. At the last confirmed deadline the transcript
+and draft disappear even offline. A reconnect can recover an extended
+room only if the server still accepts the seat.
 
 Rooms accept up to five participants, including the host. Guests see
 readable names that are unique in the room and stay with their seats when

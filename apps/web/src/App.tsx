@@ -7,6 +7,7 @@ import { Rooms } from "./rooms/RoomsScreen";
 import {
   accountRequest,
   currentProfile,
+  logoutPending,
   sessionChanges,
   signOut,
   type Profile,
@@ -34,7 +35,7 @@ export function App() {
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const [logoutState, setLogoutState] = useState<"idle" | "pending" | "failed">(
-    "idle",
+    () => (logoutPending() ? "failed" : "idle"),
   );
   const generation = useRef(0);
   const [error, setError] = useState("");
