@@ -14,6 +14,7 @@ import {
   type History,
   type Receipt,
 } from "./models";
+import { MessageActions } from "./MessageActions";
 import { ModerationDialogs } from "./ModerationDialogs";
 type ConnectionFailure = Error & { data?: { retryAfter?: number } };
 
@@ -31,6 +32,9 @@ export function Conversation({
   updateBlock: (state: { blocked: boolean; blockedByMe: boolean }) => void;
 }) {
   const anchor = useRef<ChatMessage | undefined>(undefined);
+  // Keep revisions that race a history request out of the visible timeline
+  // until that message actually belongs to a loaded page.
+  const pending = useRef(new Map<string, ChatMessage>());
   const observed = useRef<ChatMessage[]>([]);
   const synchronize = useRef<(() => Promise<void>) | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -52,7 +56,14 @@ export function Conversation({
   const displayName = participantNames(chat, profile);
 
   function absorb(incoming: ChatMessage[], bootstrap = false) {
-    observed.current = mergeMessages(observed.current, incoming);
+    const merged = incoming.map((message) => {
+      const update = pending.current.get(message.id);
+      pending.current.delete(message.id);
+      return update && (update.revision ?? 0) > (message.revision ?? 0)
+        ? update
+        : message;
+    });
+    observed.current = mergeMessages(observed.current, merged);
     if (bootstrap && incoming.length) {
       const newest = incoming.reduce((left, right) =>
         left.sequence > right.sequence ? left : right,
@@ -107,7 +118,10 @@ export function Conversation({
       );
     }
 
+    let generation = 0;
+    let revalidate = false;
     async function runSync() {
+      const attempt = generation;
       if (!active || !gateway.connected) return;
       try {
         let after = anchor.current?.id;
@@ -120,6 +134,27 @@ export function Conversation({
           latest.receipts.forEach(updateReceipt);
           setOlder(latest.nextCursor);
         } else {
+          // Resume only includes newer sequences. Re-read the displayed range
+          // in reverse order to pick up revisions made while disconnected.
+          if (revalidate) {
+            const first = observed.current[0]?.sequence ?? 1;
+            let before: string | null = null;
+            do {
+              const suffix: string = before
+                ? "&before=" + encodeURIComponent(before)
+                : "";
+              const history: History = await accountRequest<History>(
+                `/chats/${chatId}/messages?limit=100${suffix}`,
+              );
+              if (!active) return;
+              absorb(history.messages.filter((item) => item.sequence >= first));
+              history.receipts.forEach(updateReceipt);
+              before = history.nextCursor;
+              if ((history.messages.at(-1)?.sequence ?? 0) <= first) break;
+            } while (before);
+            if (attempt !== generation) return;
+            revalidate = false;
+          }
           // Follow the server cursor, keeping concurrent live messages in the same timeline.
           for (;;) {
             const page: History = await call<History>(
@@ -134,7 +169,7 @@ export function Conversation({
             after = page.nextCursor;
           }
         }
-        if (active && gateway.connected) {
+        if (active && gateway.connected && attempt === generation) {
           setConnected(true);
           setNotice("");
           mark();
@@ -162,7 +197,18 @@ export function Conversation({
     function onConnect() {
       setError("");
       lastDelivered = lastRead = "";
-      void sync();
+      const attempt = ++generation;
+      revalidate = !!anchor.current;
+      if (syncing) {
+        void syncing.then(() => {
+          if (active && attempt === generation) void sync();
+        });
+      } else void sync();
+      refreshPresence();
+    }
+
+    function refreshPresence() {
+      if (!gateway.connected || !active) return;
       void call<{
         members: Array<{ userId: string; state: "online" | "offline" }>;
       }>(gateway, "presence:get", { chatId })
@@ -208,6 +254,21 @@ export function Conversation({
       else mark();
     }
 
+    function onRevision(message: ChatMessage) {
+      if (!active || message.chatId !== chatId) return;
+      if (observed.current.some((item) => item.id === message.id)) {
+        absorb([message]);
+      } else {
+        if (pending.current.size >= 200) {
+          const oldest = pending.current.keys().next().value;
+          if (oldest) pending.current.delete(oldest);
+        }
+        const current = pending.current.get(message.id);
+        if ((current?.revision ?? 0) < (message.revision ?? 0))
+          pending.current.set(message.id, message);
+      }
+    }
+
     function onReceipt(receipt: Receipt) {
       if (receipt.chatId === chatId) updateReceipt(receipt);
     }
@@ -237,17 +298,22 @@ export function Conversation({
     gateway.on("disconnect", onDisconnect);
     gateway.on("connect_error", onConnectError);
     gateway.on("message:new", onMessage);
+    gateway.on("message:updated", onRevision);
     gateway.on("receipt:update", onReceipt);
     gateway.on("typing:update", onTyping);
     gateway.on("presence:update", onPresence);
     document.addEventListener("visibilitychange", mark);
     if (gateway.connected) onConnect();
+    // A crashed replica cannot announce a disconnect to other clients.
+    const presenceCheck = setInterval(refreshPresence, 10_000);
     return () => {
       active = false;
+      clearInterval(presenceCheck);
       gateway.off("connect", onConnect);
       gateway.off("disconnect", onDisconnect);
       gateway.off("connect_error", onConnectError);
       gateway.off("message:new", onMessage);
+      gateway.off("message:updated", onRevision);
       gateway.off("receipt:update", onReceipt);
       gateway.off("typing:update", onTyping);
       gateway.off("presence:update", onPresence);
@@ -286,6 +352,28 @@ export function Conversation({
     }
     if (!observed.current.some(({ id }) => id === serverId))
       await synchronize.current?.();
+  }
+
+  async function revise(message: ChatMessage, body?: string) {
+    if (!gateway.connected || !connected)
+      throw new Error("Wait for the chat to reconnect.");
+    try {
+      const result = await call<{ message: ChatMessage }>(
+        gateway,
+        body === undefined ? "message:delete" : "message:edit",
+        {
+          chatId,
+          messageId: message.id,
+          revision: message.revision ?? 0,
+          ...(body !== undefined && { body }),
+        },
+      );
+      absorb([result.message]);
+      if (result.message.deletedAt) refresh();
+    } catch (error) {
+      refresh();
+      throw error;
+    }
   }
 
   async function changeBlock() {
@@ -449,19 +537,32 @@ export function Conversation({
         author={(message) => displayName(message.senderId)}
         status={receiptStatus}
         action={(message) =>
-          message.senderId !== profile.id && (
-            <button
-              type="button"
-              className="quiet"
-              aria-label={`Report message from ${displayName(message.senderId)} at ${new Date(message.createdAt).toLocaleString()}`}
-              onClick={() => {
-                setReportMessage(message.id);
-                setReason("");
-                setReporting(true);
-              }}
-            >
-              Report message
-            </button>
+          message.deletedAt ? null : (
+            <>
+              {message.editedAt && <span className="subtle">Edited</span>}
+              {message.senderId === profile.id ? (
+                <MessageActions
+                  key={message.revision ?? 0}
+                  message={message}
+                  blocked={!!chat.blocked}
+                  connected={connected}
+                  revise={revise}
+                />
+              ) : (
+                <button
+                  type="button"
+                  className="quiet"
+                  aria-label={`Report message from ${displayName(message.senderId)} at ${new Date(message.createdAt).toLocaleString()}`}
+                  onClick={() => {
+                    setReportMessage(message.id);
+                    setReason("");
+                    setReporting(true);
+                  }}
+                >
+                  Report message
+                </button>
+              )}
+            </>
           )
         }
       />

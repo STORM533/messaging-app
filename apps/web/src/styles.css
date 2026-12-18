@@ -739,3 +739,15 @@ dialog button {
     scroll-behavior: auto !important;
   }
 }
+
+.message-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.message-bubble > .message-actions > button {
+  padding-inline: 8px;
+  font-size: 0.8125rem;
+  border-color: transparent;
+}
