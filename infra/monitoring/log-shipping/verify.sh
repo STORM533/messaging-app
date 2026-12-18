@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../../.."
 export DOCKER_HOST=unix:///var/run/docker.sock
 unset DOCKER_CONTEXT GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GOOGLE_CALLBACK_URL APP_ORIGIN
 export MESSAGING_PORT=0 MESSAGING_GRAFANA_PORT=0 MESSAGING_SYSLOG_PORT=15140
-export APP_JWT_KEY="$(openssl rand -hex 32)"
+unset APP_JWT_KEY
 project="messaging-logs-$(openssl rand -hex 5)"
 stack=(docker compose --env-file /dev/null -p "$project" -f compose.yaml -f compose.monitoring.yaml -f compose.logs.yaml)
 trap '"${stack[@]}" down --volumes --rmi local' EXIT
