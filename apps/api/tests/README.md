@@ -21,3 +21,9 @@ presence lease expire without a disconnect handler, which takes 30 seconds.
 The chat socket suite checks author identity, validation, block behavior,
 live updates, reports and receipts. The room suite covers all four host
 controls, the 200-message history cap and shared expiry.
+
+The chat integration test checks blocked presence, reads and delivery
+from both clients, empty resume and history receipts, filtering of direct
+activity without suppressing shared groups, and receipt restoration after
+unblocking. It compares the history mutation count with the presence
+response after edits and deletion.
