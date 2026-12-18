@@ -36,8 +36,12 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
 
+  # Mount individual files so Docker never creates files in read-only binds.
   grafana:
-    volumes:
+    volumes: !override
+      - ./infra/monitoring/grafana/provisioning/datasources/prometheus.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro
+      - ./infra/monitoring/grafana/provisioning/dashboards/messaging.yml:/etc/grafana/provisioning/dashboards/messaging.yml:ro
+      - ./infra/monitoring/grafana/dashboards/messaging.json:/etc/grafana/dashboards/messaging.json:ro
       - ./infra/monitoring/log-shipping/datasource.yml:/etc/grafana/provisioning/datasources/logs.yml:ro
       - ./infra/monitoring/log-shipping/requests.json:/etc/grafana/dashboards/requests.json:ro
 
