@@ -272,6 +272,41 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
           });
         });
 
+      const edit = {
+        chatId,
+        messageId: delivered.id,
+        revision: 0,
+        body: "corrected",
+      };
+      await expect(
+        resumed.timeout(2000).emitWithAck("message:edit", edit),
+      ).resolves.toEqual({ ok: false, code: "not_found" });
+      await expect(
+        resumed.timeout(2000).emitWithAck("message:delete", {
+          chatId,
+          messageId: delivered.id,
+          revision: 0,
+        }),
+      ).resolves.toEqual({ ok: false, code: "not_found" });
+      for (const body of ["  ", "😀".repeat(501)]) {
+        await expect(
+          sender.timeout(2000).emitWithAck("message:edit", { ...edit, body }),
+        ).resolves.toEqual({ ok: false, code: "invalid_request" });
+      }
+      const revision = new Promise<unknown>((resolve) =>
+        resumed.once("message:updated", resolve),
+      );
+      await expect(
+        sender.timeout(2000).emitWithAck("message:edit", edit),
+      ).resolves.toMatchObject({ ok: true, message: { revision: 1 } });
+      await expect(revision).resolves.toMatchObject({
+        id: delivered.id,
+        body: "corrected",
+        revision: 1,
+        sequence: 1,
+      });
+      expect(await unread()).toBe(0);
+
       const groupResponse = await client
         .post("/chats")
         .set("Authorization", "Bearer " + firstToken)
@@ -339,6 +374,13 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
       await chatByName(firstToken, "Shared").expect(403, {
         status: "chat_unavailable",
       });
+      await expect(
+        sender.timeout(2000).emitWithAck("message:edit", {
+          ...edit,
+          revision: 1,
+          body: "blocked",
+        }),
+      ).resolves.toEqual({ ok: false, code: "chat_unavailable" });
       const blockedMessage = {
         chatId,
         clientMsgId: "after-block",
@@ -413,6 +455,30 @@ it.runIf(Boolean(mongoUrl && redisUrl))(
       });
       expect(storedReport).not.toHaveProperty("body");
       expect(await reports.countDocuments()).toBe(1);
+      const deletion = new Promise<unknown>((resolve) =>
+        resumed.once("message:updated", resolve),
+      );
+      await expect(
+        sender.timeout(2000).emitWithAck("message:delete", {
+          chatId,
+          messageId: delivered.id,
+          revision: 1,
+        }),
+      ).resolves.toMatchObject({
+        ok: true,
+        message: { body: "Message deleted", revision: 2 },
+      });
+      await expect(deletion).resolves.toMatchObject({
+        id: delivered.id,
+        revision: 2,
+        body: "Message deleted",
+      });
+      expect(
+        (await chats.history(second, chatId, { limit: 10 })).receipts,
+      ).toMatchObject([{ userId: second, lastReadId: secondAck.serverId }]);
+      expect(await reports.findOne({ _id: storedReport!._id })).toEqual(
+        storedReport,
+      );
       await client
         .get(reportPath)
         .set("Authorization", authorized(secondToken))
