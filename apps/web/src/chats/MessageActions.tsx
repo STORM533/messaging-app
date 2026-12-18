@@ -29,6 +29,8 @@ export function MessageActions({
     return () => clearTimeout(timer);
   }, [deadline, expired]);
 
+  const [reviewed, setReviewed] = useState(message.revision);
+  const changed = reviewed !== message.revision;
   const editing = action === "edit";
   const bytes = new TextEncoder().encode(draft).length;
   const canEdit = !expired && !blocked;
@@ -44,7 +46,7 @@ export function MessageActions({
   }
 
   async function submit() {
-    if (busy || invalid || !connected) return;
+    if (busy || changed || invalid || !connected) return;
     setBusy(true);
     setError("");
     try {
@@ -64,6 +66,7 @@ export function MessageActions({
           type="button"
           disabled={!connected}
           onClick={() => {
+            setReviewed(message.revision);
             setDraft(message.body);
             setAction("edit");
           }}
@@ -74,7 +77,10 @@ export function MessageActions({
       <button
         type="button"
         disabled={!connected}
-        onClick={() => setAction("delete")}
+        onClick={() => {
+          setReviewed(message.revision);
+          setAction("delete");
+        }}
       >
         Delete
       </button>
@@ -109,6 +115,21 @@ export function MessageActions({
               undo it.
             </p>
           )}
+          {changed && (
+            <div role="alert">
+              <p>Latest message: {message.body}</p>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setReviewed(message.revision);
+                  setError("");
+                }}
+              >
+                I reviewed the latest version
+              </button>
+            </div>
+          )}
           {error && (
             <p role="alert" className="field-error">
               {error}
@@ -121,7 +142,7 @@ export function MessageActions({
             <button
               type="button"
               className={editing ? "primary" : "danger"}
-              disabled={busy || invalid || !connected}
+              disabled={busy || changed || invalid || !connected}
               onClick={() => void submit()}
             >
               {editing ? "Save changes" : "Confirm delete"}

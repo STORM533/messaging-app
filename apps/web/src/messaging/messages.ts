@@ -18,6 +18,15 @@ export interface Draft {
 export type Result<Value extends object = Record<never, never>> =
   (Value & { ok: true }) | { ok: false; code: string; retryAfter?: number };
 
+export class SocketFailure extends Error {
+  constructor(
+    readonly code: string,
+    readonly retryAfter?: number,
+  ) {
+    super(describeFailure({ code, retryAfter }));
+  }
+}
+
 export async function call<Value extends object>(
   socket: Socket,
   event: string,
@@ -26,7 +35,7 @@ export async function call<Value extends object>(
   const result = (await socket
     .timeout(4000)
     .emitWithAck(event, payload)) as Result<Value>;
-  if (!result.ok) throw new Error(describeFailure(result));
+  if (!result.ok) throw new SocketFailure(result.code, result.retryAfter);
   return result;
 }
 

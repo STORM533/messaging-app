@@ -71,7 +71,11 @@ export function ModerationDialogs({
                 <span className="subtle">
                   {chat.type === "group" &&
                     (id === chat.createdBy ? "Creator · " : "Member · ")}
-                  {online[id] ? "Online" : "Offline"}
+                  {chat.blocked
+                    ? "Presence hidden"
+                    : online[id]
+                      ? "Online"
+                      : "Offline"}
                 </span>
               </li>
             ))}
@@ -111,7 +115,11 @@ export function ModerationDialogs({
                     {error}
                   </p>
                 )}
-                <p>Neither of you can send until it’s lifted. History stays.</p>
+                <p>
+                  Neither of you can send or edit messages, see presence or
+                  exchange receipts in this chat while blocked. History stays.
+                  Shared groups are unaffected.
+                </p>
                 <button
                   type="button"
                   className="danger"

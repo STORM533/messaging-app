@@ -2,7 +2,12 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Socket } from "socket.io-client";
 import { ApiError, problem } from "../api/client";
 import { accountRequest, type Profile } from "../account/session";
-import { call, mergeMessages, type Draft } from "../messaging/messages";
+import {
+  call,
+  SocketFailure,
+  mergeMessages,
+  type Draft,
+} from "../messaging/messages";
 import { Composer } from "../messaging/Composer";
 import { Timeline } from "../messaging/Timeline";
 import { useRemoteTyping } from "../messaging/realtime";
@@ -36,6 +41,7 @@ export function Conversation({
   // until that message actually belongs to a loaded page.
   const pending = useRef(new Map<string, ChatMessage>());
   const observed = useRef<ChatMessage[]>([]);
+  const recheck = useRef<(() => Promise<void>) | null>(null);
   const synchronize = useRef<(() => Promise<void>) | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [receipts, setReceipts] = useState<Record<string, Receipt>>({});
@@ -52,7 +58,7 @@ export function Conversation({
   const [reason, setReason] = useState("");
   const [moderating, setModerating] = useState(false);
   const [moderationStatus, setModerationStatus] = useState("");
-  const { id: chatId } = chat;
+  const { id: chatId, blocked } = chat;
   const displayName = participantNames(chat, profile);
 
   function absorb(incoming: ChatMessage[], bootstrap = false) {
@@ -94,12 +100,23 @@ export function Conversation({
     let lastDelivered = "";
     let lastRead = "";
 
+    let receiptTimer: ReturnType<typeof setTimeout> | undefined;
+    let retries = 0;
+    let receiptAttempt = 0;
+    let lastTarget = "";
+    setReceipts({});
+    setOnline({});
     function mark() {
       const latest = anchor.current;
-      if (!latest || !gateway.connected || !active) return;
+      if (blocked || !latest || !gateway.connected || !active) return;
       const visible = document.visibilityState === "visible";
       if (visible ? lastRead === latest.id : lastDelivered === latest.id)
         return;
+      const target = latest.id + ":" + visible;
+      if (target !== lastTarget) retries = 0;
+      lastTarget = target;
+      const attempt = ++receiptAttempt;
+      clearTimeout(receiptTimer);
       if (visible) lastRead = latest.id;
       lastDelivered = latest.id;
       const operation = visible ? "message:read" : "message:delivered";
@@ -108,18 +125,40 @@ export function Conversation({
         : { chatId, lastDeliveredId: latest.id };
       void call(gateway, operation, payload).then(
         () => {
-          if (active && visible) refresh();
+          if (!active || attempt !== receiptAttempt) return;
+          retries = 0;
+          if (visible) refresh();
         },
-        () => {
+        (error: unknown) => {
+          if (!active || attempt !== receiptAttempt) return;
           refresh();
           if (lastRead === latest.id) lastRead = "";
           if (lastDelivered === latest.id) lastDelivered = "";
+          if (
+            error instanceof SocketFailure &&
+            !["unavailable", "rate_limited"].includes(error.code)
+          )
+            return;
+          if (retries < 4) {
+            const delay = Math.max(
+              2 ** retries++,
+              error instanceof SocketFailure ? (error.retryAfter ?? 0) : 0,
+            );
+            receiptTimer = setTimeout(mark, delay * 1000);
+          }
         },
       );
     }
 
     let generation = 0;
     let revalidate = false;
+    let checkedVersion: number | undefined;
+    // A contiguous sequence says nothing about edits to existing messages.
+    // Only advance this watermark after reading the entire displayed range.
+    function acceptVersion(page: History) {
+      checkedVersion = page.mutationCount;
+      if (page.blocked !== !!blocked) refresh();
+    }
     async function runSync() {
       const attempt = generation;
       if (!active || !gateway.connected) return;
@@ -130,6 +169,7 @@ export function Conversation({
             `/chats/${chatId}/messages`,
           );
           if (!active) return;
+          acceptVersion(latest);
           absorb(latest.messages, true);
           latest.receipts.forEach(updateReceipt);
           setOlder(latest.nextCursor);
@@ -138,6 +178,7 @@ export function Conversation({
           // in reverse order to pick up revisions made while disconnected.
           if (revalidate) {
             const first = observed.current[0]?.sequence ?? 1;
+            let firstPage: History | undefined;
             let before: string | null = null;
             do {
               const suffix: string = before
@@ -147,12 +188,14 @@ export function Conversation({
                 `/chats/${chatId}/messages?limit=100${suffix}`,
               );
               if (!active) return;
+              firstPage ??= history;
               absorb(history.messages.filter((item) => item.sequence >= first));
               history.receipts.forEach(updateReceipt);
               before = history.nextCursor;
               if ((history.messages.at(-1)?.sequence ?? 0) <= first) break;
             } while (before);
             if (attempt !== generation) return;
+            acceptVersion(firstPage);
             revalidate = false;
           }
           // Follow the server cursor, keeping concurrent live messages in the same timeline.
@@ -193,9 +236,17 @@ export function Conversation({
       }));
     }
 
+    async function checkHistory() {
+      if (syncing) await syncing;
+      if (!active || !gateway.connected) return;
+      revalidate = true;
+      await sync();
+    }
+    recheck.current = checkHistory;
     synchronize.current = sync;
     function onConnect() {
       setError("");
+      retries = 0;
       lastDelivered = lastRead = "";
       const attempt = ++generation;
       revalidate = !!anchor.current;
@@ -209,21 +260,46 @@ export function Conversation({
 
     function refreshPresence() {
       if (!gateway.connected || !active) return;
+      const check = (version: number) => {
+        if (
+          !syncing &&
+          (checkedVersion === undefined || version > checkedVersion)
+        )
+          void checkHistory();
+      };
+      if (blocked) {
+        // Deletion remains available during a block. Check history without
+        // requesting presence or sending a receipt.
+        void accountRequest<History>(`/chats/${chatId}/messages?limit=1`)
+          .then((page) => {
+            if (!active) return;
+            if (!page.blocked) refresh();
+            check(page.mutationCount);
+          })
+          .catch(() => {});
+        return;
+      }
       void call<{
         members: Array<{ userId: string; state: "online" | "offline" }>;
+        mutationCount: number;
       }>(gateway, "presence:get", { chatId })
-        .then(({ members }) => {
-          if (active)
-            setOnline(
-              Object.fromEntries(
-                members.map(({ userId, state }) => [
-                  userId,
-                  state === "online",
-                ]),
-              ),
-            );
+        .then(({ members, mutationCount }) => {
+          if (!active) return;
+          check(mutationCount);
+          setOnline(
+            Object.fromEntries(
+              members.map(({ userId, state }) => [userId, state === "online"]),
+            ),
+          );
         })
-        .catch(() => {});
+        .catch((error: unknown) => {
+          if (
+            active &&
+            error instanceof SocketFailure &&
+            error.code === "chat_unavailable"
+          )
+            refresh();
+        });
     }
 
     function onDisconnect() {
@@ -270,7 +346,7 @@ export function Conversation({
     }
 
     function onReceipt(receipt: Receipt) {
-      if (receipt.chatId === chatId) updateReceipt(receipt);
+      if (!blocked && receipt.chatId === chatId) updateReceipt(receipt);
     }
 
     function onTyping(event: {
@@ -278,7 +354,7 @@ export function Conversation({
       userId: string;
       state: "start" | "stop";
     }) {
-      if (event.chatId === chatId && event.userId !== profile.id)
+      if (!blocked && event.chatId === chatId && event.userId !== profile.id)
         showTyping(event.userId, event.state);
     }
 
@@ -287,7 +363,7 @@ export function Conversation({
       userId: string;
       state: "online" | "offline";
     }) {
-      if (presence.chatId === chatId)
+      if (!blocked && presence.chatId === chatId)
         setOnline((previous) => ({
           ...previous,
           [presence.userId]: presence.state === "online",
@@ -302,6 +378,7 @@ export function Conversation({
     gateway.on("receipt:update", onReceipt);
     gateway.on("typing:update", onTyping);
     gateway.on("presence:update", onPresence);
+    window.addEventListener("focus", refreshPresence);
     document.addEventListener("visibilitychange", mark);
     if (gateway.connected) onConnect();
     // A crashed replica cannot announce a disconnect to other clients.
@@ -309,6 +386,9 @@ export function Conversation({
     return () => {
       active = false;
       clearInterval(presenceCheck);
+      clearTimeout(receiptTimer);
+      window.removeEventListener("focus", refreshPresence);
+      recheck.current = null;
       gateway.off("connect", onConnect);
       gateway.off("disconnect", onDisconnect);
       gateway.off("connect_error", onConnectError);
@@ -320,7 +400,7 @@ export function Conversation({
       document.removeEventListener("visibilitychange", mark);
       synchronize.current = null;
     };
-  }, [chatId, gateway, profile.id, refresh, showTyping]);
+  }, [chatId, blocked, gateway, profile.id, refresh, showTyping]);
 
   async function loadOlder() {
     if (!older) return;
@@ -371,6 +451,8 @@ export function Conversation({
       absorb([result.message]);
       if (result.message.deletedAt) refresh();
     } catch (error) {
+      if (error instanceof SocketFailure && error.code === "revision_conflict")
+        await recheck.current?.();
       refresh();
       throw error;
     }
@@ -535,14 +617,13 @@ export function Conversation({
         messages={messages}
         own={(message) => message.senderId === profile.id}
         author={(message) => displayName(message.senderId)}
-        status={receiptStatus}
+        status={blocked ? () => "" : receiptStatus}
         action={(message) =>
           message.deletedAt ? null : (
             <>
               {message.editedAt && <span className="subtle">Edited</span>}
               {message.senderId === profile.id ? (
                 <MessageActions
-                  key={message.revision ?? 0}
                   message={message}
                   blocked={!!chat.blocked}
                   connected={connected}

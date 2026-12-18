@@ -59,7 +59,8 @@ export function describeFailure({
       ? `Try again in ${retryAfter} seconds.`
       : "Too many requests. Try again shortly.";
   const errors: Record<string, string> = {
-    revision_conflict: "This message changed. Reopen it to try again.",
+    revision_conflict:
+      "This message changed. Review the latest version before trying again.",
     edit_expired: "The 15-minute editing window has closed.",
     chat_unavailable: "This conversation is unavailable.",
     closed: "This room isn’t available.",
