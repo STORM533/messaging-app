@@ -92,6 +92,29 @@ jobs:
           TEST_OIDC_REDIS_URL: redis://127.0.0.1:6379
         run: npm run test:e2e
 
+  rehearsal:
+    name: Three replicas, recovery and private logs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Prepare fixture tools
+        run: |
+          npm install --global --ignore-scripts --no-audit --no-fund npm@12.2.1
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+      - name: Verify log shipping and collector outage
+        run: infra/monitoring/log-shipping/verify.sh
+      - name: Rehearse API loss and datastore outages
+        if: ${{ !cancelled() }}
+        run: node infra/recovery/rehearse.mjs
+
   supply-chain:
     uses: ./.github/workflows/supply-chain.yml
     permissions:
@@ -100,16 +123,18 @@ jobs:
   verify:
     name: Lint, types and unit tests
     if: ${{ always() }}
-    needs: [tests, supply-chain]
+    needs: [tests, rehearsal, supply-chain]
     permissions: {}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - name: Require every delivery check
         env:
+          REHEARSAL_RESULT: ${{ needs.rehearsal.result }}
           TEST_RESULT: ${{ needs.tests.result }}
           SUPPLY_CHAIN_RESULT: ${{ needs.supply-chain.result }}
         run: |
           printf 'Build and tests %s\nSupply chain %s\n' "$TEST_RESULT" "$SUPPLY_CHAIN_RESULT"
+          test "$REHEARSAL_RESULT" = success
           test "$TEST_RESULT" = success
           test "$SUPPLY_CHAIN_RESULT" = success

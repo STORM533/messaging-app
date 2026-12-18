@@ -1,0 +1,49 @@
+# Local Linux Docker only. Layer after compose.monitoring.yaml.
+services:
+  app:
+    logging:
+      driver: syslog
+      options:
+        syslog-address: "udp://127.0.0.1:${MESSAGING_SYSLOG_PORT:-15140}"
+        syslog-format: rfc5424micro
+        tag: "{{.Name}}"
+        mode: non-blocking
+        max-buffer-size: 1m
+
+  alloy:
+    image: grafana/alloy:v1.12.2@sha256:f94b1c82957accb77cd11385fd5e3600758ef1b1ab79557c97319ad28590735a
+    command: [run, --disable-reporting, --storage.path=/tmp/data, /etc/alloy/config.alloy]
+    volumes:
+      - ./infra/monitoring/log-shipping/config.alloy:/etc/alloy/config.alloy:ro
+    ports:
+      - "127.0.0.1:${MESSAGING_SYSLOG_PORT:-15140}:1514/udp"
+    networks: [monitoring]
+    read_only: true
+    user: "65534:65534"
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  loki:
+    image: grafana/loki:3.7.0@sha256:c316b7c7589a5eeca843b6926c7446149d18300b79ac8538dc4ae063bc478da2
+    command: [-config.file=/etc/loki/messaging.yml]
+    volumes:
+      - ./infra/monitoring/log-shipping/loki.yml:/etc/loki/messaging.yml:ro
+      - messaging-logs:/loki
+    networks: [monitoring]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  # Mount individual files so Docker never creates files in read-only binds.
+  grafana:
+    volumes: !override
+      - ./infra/monitoring/grafana/provisioning/datasources/prometheus.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro
+      - ./infra/monitoring/grafana/provisioning/dashboards/messaging.yml:/etc/grafana/provisioning/dashboards/messaging.yml:ro
+      - ./infra/monitoring/grafana/dashboards/messaging.json:/etc/grafana/dashboards/messaging.json:ro
+      - ./infra/monitoring/log-shipping/datasource.yml:/etc/grafana/provisioning/datasources/logs.yml:ro
+      - ./infra/monitoring/log-shipping/requests.json:/etc/grafana/dashboards/requests.json:ro
+
+volumes:
+  messaging-logs:

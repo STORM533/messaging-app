@@ -78,3 +78,35 @@ end of the inspection. These workstation containers collect metrics while
 the sessions are open. The public host has no Grafana or Prometheus listener.
 
 [Session Manager port forwarding](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-sessions-start.html#sessions-remote-port-forwarding)
+
+## Private request logs on local Linux Docker
+
+Add the logging overlay last. The existing metrics-only overlay remains usable by
+itself and by OpsPilot. Production runs without these local log collectors.
+
+```sh
+docker compose -f compose.yaml -f compose.monitoring.yaml -f compose.logs.yaml up -d --build
+curl -i http://127.0.0.1:8080/health
+```
+
+In [Grafana](http://127.0.0.1:3001), open **Messaging API Request Logs** and
+paste the returned X-Request-Id into **Request ID**. In Explore, select
+**Messaging Logs** and query `{service_name="messaging-api"} | json`.
+Filter on `requestId` or the internal `userId` after parsing. Only service and
+replica identify streams. The local anonymous viewer can see account IDs, so
+use synthetic accounts on a trusted workstation and keep Grafana on loopback.
+
+Docker forwards each API container's stdout to Alloy over RFC 5424 UDP on
+127.0.0.1:15140. Set MESSAGING_SYSLOG_PORT to move both ends together. The
+collector has no Docker socket. Alloy retains only structured HTTP events with
+request ID, optional verified user ID, method, route template, status and
+duration. Loki stores them in a local volume with a 24-hour retention policy.
+Compaction removes expired data asynchronously. The bounded, non-blocking
+transport may lose logs at startup, under load or during outages. Use the
+database for durable state.
+
+Run `infra/monitoring/log-shipping/verify.sh` on a disposable Docker host to
+test all three replicas, Grafana lookup, private field exclusion and continued
+HTTP service during collector failure. Stop the interactive stack with
+`docker compose -f compose.yaml -f compose.monitoring.yaml -f compose.logs.yaml down`.
+This preserves data volumes.
