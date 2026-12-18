@@ -47,3 +47,18 @@ loopback for development.
 For local verification, use the [browser and integration checks](../README.md#develop-and-verify)
 and inspect the [readiness and alert signals](monitoring.md). The browser
 test issuer is simulated. The fixture tests use disposable data stores.
+
+## Message revisions and privacy
+
+The authenticated account must still be a member and must own the message.
+The transaction writes to the chat document to serialize membership and
+blocking changes with the revision check. The server clock determines
+the edit window. A delete keeps the same ID, receipt references and sequence
+and replaces the body. A report points to the current record and does not
+archive earlier text. Members may already have seen or copied the message.
+Existing backups can contain previous text until normal expiration.
+
+Local log collection uses a fixed field allowlist, route templates and
+opaque request IDs. Treat the optional verified account ID as sensitive.
+Keep Grafana on loopback. Use the private logging overlay only with trusted
+local workloads. UDP delivery is best effort and is unsuitable for an audit trail.

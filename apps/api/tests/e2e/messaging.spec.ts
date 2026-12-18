@@ -46,6 +46,19 @@ test("signs in through the OIDC callback and delivers a persistent chat message"
   const peer = await browser.newContext({ baseURL });
   try {
     const bob = await peer.newPage();
+    // Chromium can keep an established WebSocket open in offline mode.
+    // Explicitly close it after disabling the peer's network.
+    await bob.addInitScript(() => {
+      const NativeSocket = window.WebSocket;
+      window.WebSocket = class extends NativeSocket {
+        constructor(url: string | URL, protocols?: string | string[]) {
+          super(url, protocols);
+          window.addEventListener("test-drop-transport", () => this.close(), {
+            once: true,
+          });
+        }
+      };
+    });
     await signIn(bob, "bob", baseURL);
     await expect(bob.getByText("No conversations yet.")).toBeVisible();
     const recipient = "Bob Messaging Fixture";
@@ -153,7 +166,12 @@ test("signs in through the OIDC callback and delivers a persistent chat message"
 
     // Close the peer's transport and revise an older message behind its cursor.
     await peer.setOffline(true);
-    await expect(bob.getByText(/Reconnecting/)).toBeVisible();
+    await bob.evaluate(() =>
+      window.dispatchEvent(new Event("test-drop-transport")),
+    );
+    await expect(
+      bob.getByRole("textbox", { name: "Message", exact: true }),
+    ).not.toBeEditable();
     const original = page
       .getByRole("log")
       .getByRole("listitem")

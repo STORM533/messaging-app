@@ -84,6 +84,29 @@ reports unread counts. Chat members can query per-device online state
 with `presence:get` and send `typing:start` or `typing:stop`. An
 unresponsive device's presence expires within 30 seconds.
 
+### Edit or delete a message
+
+In a direct chat or group, choose **Edit** on a message you sent, change the
+text and choose **Save changes**. The server accepts edits for 15 minutes
+from creation. Other members see **Edited**. **Delete** asks for confirmation
+and replaces the stored text with **Message deleted** for everyone. You can
+delete your own message at any age while still a member, including during a
+direct-chat block. Blocks prevent edits. Guest rooms have neither action.
+
+On `/chat`, send `message:edit` with `chatId`, `messageId`, `revision` and
+`body`, or `message:delete` with the same identifiers and revision only.
+Use revision zero when absent. A success acknowledgement returns `ok` and
+`message`. The server emits `message:updated` with the committed message
+to current members. Merge by ID and highest revision. A stale write returns
+`revision_conflict` and an expired edit returns `edit_expired`. Refresh
+history before retrying a conflicting edit. Deletion is final.
+
+Changes preserve message order, creation time, read positions and report
+references. Deleted messages no longer contribute to unread totals. Resume
+only returns later sequences, so reconnecting clients also refresh the
+history pages already displayed. A browser that was offline may show older
+text until it synchronizes.
+
 ### Block and report
 
 Open **People** in a direct chat to block or unblock the other account.
@@ -159,7 +182,7 @@ removed after verification.
 ## Monitor the local stack
 
 The optional monitoring overlay collects metrics from all three replicas and
-provides a Grafana dashboard. See the [monitoring guide](docs/monitoring.md)
+provides a Grafana dashboard. Add the [local logging overlay](docs/monitoring.md#private-request-logs-on-local-linux-docker) for private Loki and Alloy request tracing. See the [monitoring guide](docs/monitoring.md)
 for startup, metric definitions, and alert settings.
 
 The [security guide](docs/security.md) documents the architecture, trust

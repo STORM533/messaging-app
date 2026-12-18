@@ -14,3 +14,10 @@ set. The tests create and drop fixture databases.
 Run `npm run test:coverage --workspace @messaging-app/api` for the API
 coverage report. Follow the [browser test setup](../../../README.md#develop-and-verify)
 to run `npm run test:e2e`.
+
+The revisions suite exercises the 50-member boundary, removal, concurrent
+edits, expiration, deletion and cursor stability. It lets one real Redis
+presence lease expire without a disconnect handler, which takes 30 seconds.
+The chat socket suite checks author identity, validation, block behavior,
+live updates, reports and receipts. The room suite covers all four host
+controls, the 200-message history cap and shared expiry.

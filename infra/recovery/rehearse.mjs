@@ -185,6 +185,19 @@ try {
   for (let index = 0; index < users.length; index++) await socketFor(index);
   console.log("Three chat clients connected through Nginx");
   const first = await send(sockets[0], chatId, ...sockets);
+  const updates = sockets.map((socket) => event(socket, "message:updated"));
+  const edit = await sockets[0].timeout(2500).emitWithAck("message:edit", {
+    chatId,
+    messageId: first,
+    revision: 0,
+    body: "revised fixture",
+  });
+  assert.equal(edit.ok, true);
+  for (const update of await Promise.all(updates)) {
+    assert.equal(update.id, first);
+    assert.equal(update.revision, 1);
+    assert.equal(update.body, "revised fixture");
+  }
   const stoppedAt = performance.now();
   await dockerAsync("kill", nodes[2]);
   await until(() => sockets.filter((socket) => socket.connected).length === 2);
@@ -208,12 +221,14 @@ try {
   console.log(
     "After one API was killed, survivors delivered and the reconnect recovered the missed message",
   );
+  const lostAccess = event(sockets[2], "chat:availability");
   const removed = await request(
     `/chats/${chatId}/members/${users[2]}`,
     "DELETE",
     credentials[0],
   );
   assert.equal(removed.status, 200);
+  assert.equal((await lostAccess).chatId, chatId);
   const removedEvents = [];
   sockets[2].on("message:new", (message) => removedEvents.push(message.id));
   assert.equal(
@@ -230,6 +245,17 @@ try {
     (await request(`/chats/${chatId}/messages`, "GET", credentials[2])).status,
     404,
   );
+  sockets[2].on("message:updated", (message) => removedEvents.push(message.id));
+  const deleted = event(sockets[1], "message:updated");
+  const deletion = await sockets[0]
+    .timeout(2500)
+    .emitWithAck("message:delete", {
+      chatId,
+      messageId: first,
+      revision: 1,
+    });
+  assert.equal(deletion.ok, true);
+  assert.equal((await deleted).body, "Message deleted");
   const last = await send(sockets[0], chatId, sockets[1]);
   await delay(100);
   assert.deepEqual(removedEvents, []);
@@ -273,6 +299,21 @@ try {
   for (const node of nodes) await until(() => statusCheck(node) === 200);
   await send(sockets[0], chatId, sockets[1]);
   const mongoRecoveryMs = Math.round(performance.now() - mongoStartedAt);
+
+  const history = await request(
+    `/chats/${chatId}/messages`,
+    "GET",
+    credentials[1],
+  );
+  assert.equal(history.status, 200);
+  const original = (await history.json()).messages.find(
+    (item) => item.id === first,
+  );
+  assert.equal(original.revision, 2);
+  assert.equal(original.body, "Message deleted");
+  console.log(
+    "Revision fan-out, membership refresh and durable deletion passed",
+  );
 
   const observed = JSON.parse(
     compose(
