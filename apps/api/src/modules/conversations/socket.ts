@@ -78,7 +78,11 @@ interface ClientEvents {
   "message:resume": PayloadListener<Page & { ok: true }>;
   "message:delivered": PayloadListener<Receipt & { ok: true }>;
   "message:read": PayloadListener<Receipt & { ok: true }>;
-  "presence:get": PayloadListener<{ ok: true; members: PresenceState[] }>;
+  "presence:get": PayloadListener<{
+    ok: true;
+    members: PresenceState[];
+    mutationCount: number;
+  }>;
   "typing:start": PayloadListener<{ ok: true }>;
   "typing:stop": PayloadListener<{ ok: true }>;
 }
@@ -282,18 +286,17 @@ export function attachChatSocket(
           return;
         }
         try {
-          const members = await chats.memberIds(userId, input.data.chatId);
-          if (!members.length) {
-            reply({ ok: false, code: "not_found" });
-            return;
-          }
+          const { members, mutationCount } = await chats.activity(
+            userId,
+            input.data.chatId,
+          );
           const states = await Promise.all(
             members.map(async (id): Promise<PresenceState> => ({
               userId: id,
               state: (await presence.read(id)).online ? "online" : "offline",
             })),
           );
-          reply({ ok: true, members: states });
+          reply({ ok: true, members: states, mutationCount });
         } catch (error) {
           reply(failure(error));
         }
@@ -423,7 +426,7 @@ export function attachChatSocket(
       if (typeof reply === "function") reply({ ok: true, ...receipt });
       if (!changed) return;
       try {
-        const members = await chats.memberIds(userId, chatId);
+        const members = await chats.memberIds(userId, chatId, true);
         if (members.length)
           namespace
             .to(members.map(deliveryRoom))

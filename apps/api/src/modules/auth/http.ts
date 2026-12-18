@@ -139,10 +139,14 @@ export function registerAuthRoutes(
       const user = await authenticatedUser(request, response);
       if (!user) return;
       await sessions.logout(user.userId, user.familyId);
-      response.clearCookie(refreshCookie, {
-        ...authCookieOptions,
-        sameSite: "strict",
-      });
+      const cookie = readCookie(request.headers.cookie, refreshCookie);
+      const current = cookie ? await tokens.readRefresh(cookie) : undefined;
+      // A stale tab must not clear a newer login's shared refresh cookie.
+      if (!current || current.familyId === user.familyId)
+        response.clearCookie(refreshCookie, {
+          ...authCookieOptions,
+          sameSite: "strict",
+        });
       response.sendStatus(204);
     },
   );

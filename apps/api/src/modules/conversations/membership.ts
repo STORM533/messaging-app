@@ -245,9 +245,23 @@ export function createMembership({
     return chat?.members.map((member) => member.toHexString()) ?? [];
   }
 
+  async function activity(userId: string, chatId: string) {
+    const chat = await chats
+      .findOne({ _id: chatId, members: userId })
+      .select("members blockedBy mutationCount")
+      .lean()
+      .exec();
+    if (!chat) throw new ChatStoreError("not_found");
+    if (chat.blockedBy?.length) throw new ChatStoreError("chat_unavailable");
+    return {
+      members: chat.members.map((id) => id.toHexString()),
+      mutationCount: chat.mutationCount ?? 0,
+    };
+  }
+
   async function memberships(userId: string) {
     const result = await chats
-      .find({ members: userId })
+      .find({ members: userId, "blockedBy.0": { $exists: false } })
       .select("members")
       .lean()
       .exec();
@@ -265,6 +279,7 @@ export function createMembership({
     list,
     isMember,
     memberIds,
+    activity,
     memberships,
   };
 }
