@@ -32,6 +32,7 @@ export function createChatStore(
     history: messages.history,
     recordReceipt: backup.guard(messages.recordReceipt),
     send: backup.guard(messages.send),
+    revise: backup.guard(messages.revise),
   };
 }
 

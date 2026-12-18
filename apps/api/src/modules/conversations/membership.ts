@@ -177,16 +177,22 @@ export function createMembership({
       .findOneAndUpdate(
         { _id: chatId, type: "group", createdBy: ownerId, members: ownerId },
         { $pull: { members: participantId } },
-        { returnDocument: "after" },
+        { returnDocument: "before" },
       )
       .lean()
       .exec();
     if (!chat) throw new ChatStoreError("not_found");
-    return chatSummary(
-      chat,
-      await users.memberNames(chat.members.map((id) => id.toHexString())),
-      ownerId,
-    );
+    const remaining = chat.members.filter((id) => !id.equals(participantId));
+    const removed = remaining.length !== chat.members.length;
+    chat.members = remaining;
+    return {
+      removed,
+      chat: chatSummary(
+        chat,
+        await users.memberNames(chat.members.map((id) => id.toHexString())),
+        ownerId,
+      ),
+    };
   }
 
   async function list(userId: string) {
@@ -211,6 +217,7 @@ export function createMembership({
           chatId: chat._id,
           sequence: { $gt: readSequences.get(chat._id.toHexString()) ?? 0 },
           senderId: { $ne: userId },
+          deletedAt: null,
         });
         return { ...chatSummary(chat, names, userId), unreadCount };
       }),

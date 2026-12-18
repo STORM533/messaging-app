@@ -21,6 +21,9 @@ function messageSummary(message: StoredMessage) {
     senderId: message.senderId.toHexString(),
     sequence: message.sequence,
     body: message.body,
+    revision: message.revision ?? 0,
+    ...(message.editedAt && { editedAt: message.editedAt }),
+    ...(message.deletedAt && { deletedAt: message.deletedAt }),
     clientMsgId: message.clientMsgId,
     createdAt: message.createdAt,
   };
@@ -141,7 +144,7 @@ export function createChatMessages({
           .exec();
         if (
           existing?.senderId.toHexString() === userId &&
-          existing.body === body
+          (existing.body === body || (existing.revision ?? 0) > 0)
         ) {
           return { message: messageSummary(existing), inserted: false };
         }
@@ -176,5 +179,70 @@ export function createChatMessages({
     );
   }
 
-  return { history, recordReceipt, send };
+  async function revise(
+    userId: string,
+    input: {
+      chatId: string;
+      messageId: string;
+      revision: number;
+      body?: string;
+    },
+  ) {
+    const { chatId, messageId, revision, body } = input;
+    await ensureWriteIndexes();
+    return connection.transaction(async (session) => {
+      // A real write to the parent serializes this check with blocks and removals.
+      // A read-only snapshot of membership could authorize a concurrent removal.
+      const chat = await chats
+        .findOneAndUpdate(
+          { _id: chatId, members: userId },
+          { $inc: { mutationCount: 1 } },
+          { session },
+        )
+        .select("blockedBy")
+        .lean()
+        .exec();
+      if (!chat) throw new ChatStoreError("not_found");
+      const message = await messages
+        .findOne({
+          _id: messageId,
+          chatId,
+          senderId: userId,
+        })
+        .session(session)
+        .exec();
+      if (!message) throw new ChatStoreError("not_found");
+      const current = message.revision ?? 0;
+      if (body !== undefined && chat.blockedBy?.length)
+        throw new ChatStoreError("chat_unavailable");
+
+      // A lost acknowledgement can be retried without repeating the change.
+      if (
+        (body === undefined && message.deletedAt) ||
+        (body !== undefined &&
+          !message.deletedAt &&
+          current === revision + 1 &&
+          message.body === body)
+      )
+        return { message: messageSummary(message), changed: false };
+      if (message.deletedAt || current !== revision)
+        throw new ChatStoreError("revision_conflict");
+
+      const now = new Date();
+      if (body === undefined) {
+        message.body = "Message deleted";
+        message.deletedAt = now;
+      } else {
+        if (now.getTime() >= message.createdAt.getTime() + 15 * 60_000)
+          throw new ChatStoreError("edit_expired");
+        message.body = body;
+        message.editedAt = now;
+      }
+      message.revision = current + 1;
+      await message.save({ session });
+      return { message: messageSummary(message), changed: true };
+    }, durableTransaction);
+  }
+
+  return { history, recordReceipt, send, revise };
 }
