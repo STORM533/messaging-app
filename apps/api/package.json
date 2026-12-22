@@ -16,7 +16,7 @@
     "@socket.io/redis-adapter": "^8.3.0",
     "bullmq": "^6.3.17",
     "express": "^5.2.1",
-    "jose": "6.2.12",
+    "jose": "6.3.1",
     "mongoose": "9.13.6",
     "openid-client": "^6.8.8",
     "prom-client": "15.1.3",
